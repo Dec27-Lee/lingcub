@@ -221,10 +221,13 @@ Claude Code 的 `PreToolUse(AskUserQuestion)` 钩子里有一条官方代答通�
 | 20 | 提醒卡 @ 你 | 配了 `notifyOpenId` 才 @ | `sessions.owner_id` + `formatNotifyText` | 已实现 |
 | 21 | 实时状态卡 | 2 秒扫一次、签名不变不发请求、patch 原地改；在跑时给「🔧 工具 / 🤔 思考」；有子任务在跑时黄灯；用量行 **4 格 floor**、统计按 mtime+size 缓存 | `refreshCards` + `buildStatusCard`（💬你说 / 🟢在跑 + 🔧或🤔 / 🟡子任务 / ✏️文件 / 🤖它说 / 📁 / 📦） | 已实现 |
 | 22 | 状态卡不换消息 | 出现新的用户消息 → 另起一张（参考项目做法；我们改成原地更新，见本节末第 4 条） | 转录里新的 user 消息 id 与 `card_turns` 比对，变了只重画内容，消息 id 不变 | 已实现（子代理黄卡按产品口径不做） |
-| 23 | 自动回复策略 | 时机 `stopped`（可带 afterSeconds）/`busy`（busySeconds）+ 比对 prefix/contains/regex；策略与条件都从上往下先命中先生效；`enabled=false` 永不触发；busy 不许填比对文本 | `routing/auto-reply.ts`（纯函数）+ `config.auto_reply` | 已实现 |
-| 24 | 自动回复投递与防跑飞 | 5 秒巡检、60 秒冷却落盘、来源标记「自动回复」 | `Pipeline.autoReplyTick`（每拍 + `sessions.auto_reply_at` 冷却 + `【自动回复】` 前缀） | 已实现 |
+| 23 | 自动回复策略 | 时机 `stopped`（可带 afterSeconds）/`busy`（busySeconds）+ 比对 prefix/contains/regex；策略与条件都从上往下先命中先生效；`enabled=false` 永不触发；busy 不许填比对文本；比对面 = 本轮正文 + 窗口标题（标题仅在本轮无正文时参与） | `routing/auto-reply.ts`（纯函数 + `normalizePolicies` 落盘前收口）+ `config.auto_reply` | 已实现 |
+| 23.1 | 自动回复的事实源 | **转录**：`text`（本轮最后正文）、`title`（`ai-title`）、`busy`（转录 90 秒内有写入）、`idleSeconds`、`busySeconds`；读不到转录才退回 `sessions.last_text/last_stop_at` | `kernel/turn-facts.ts` + `Pipeline.autoReplyTick` | 已实现（Stop 钩子在报错轮次常不来，2026-11-30 实测） |
+| 24 | 自动回复投递与防跑飞 | 5 秒巡检、30 秒冷却落盘；**只发策略里那句原话，不加任何前缀或说明**（模型看到的就是这句话） | `Pipeline.autoReplyTick`（每拍 + `sessions.auto_reply_at` 冷却） | 已实现（2026-11-30 去掉 `[来自用户本人 · 自动回复]` 信封） |
+| 24.1 | 自动回复在页面上编辑 | 策略卡（回复内容 + 中文条件胶囊 + 启用 + 编辑/删除/上下移）、条件可视化增删、弹窗校验；空匹配行与 `afterSeconds=0` 不落盘 | `desktop/app-page.html`（kind=`policies`）+ `/api/config` 走 `normalizePolicies` | 已实现 |
+| 24.2 | 自动回复默认值 | 与参考项目现在生效的那份一致：总开关**默认开**、5 秒巡检、30 秒冷却；策略两条（报错续跑启用、安静/长跑默认关）。改基线要同步改 `config.ts` 的 zod 默认，测试会比对两者；启动日志打一行「自动回复：开/关（…）」 | `kernel/config.ts` 默认 + `config/lingcub.yaml` 基线 + `kernel/runtime.ts` 启动日志 | 已实现（改完要重启 `lingcub run`） |
 | 25 | 图片转发 | 一条消息可多张图；两种形态都认；下载后原地换 `[图片] 路径`，失败换占位；落盘 `data/images/<本地日期>/<消息id>_<n>.png`；清理按**目录名日期**判过期（按 mtime 会让活跃目录里的旧图永远删不掉） | `kernel/images.ts` + `post_message` + `cleanup.cleanupImages` | 已实现 |
-| 26 | 网页改配置 | 页面从 schema 生成、保存三条规则、令牌 + 15 分钟闲置退出 | `kernel/config-schema.describeConfig`：按分组渲染中文名/单位/下拉/JSON 文本域/只读；执行器参数与字段映射不上页面；保存仍走覆盖层 + zod 校验 | 已实现（差「保存前改动预览」） |
+| 26 | 网页改配置 | 页面从 schema 生成、保存三条规则、令牌 + 15 分钟闲置退出 | `kernel/config-schema.describeConfig`：按分组渲染中文名/单位/下拉/JSON 文本域/自动回复策略编辑器/只读；执行器参数与字段映射不上页面；保存仍走覆盖层 + zod 校验 | 已实现（差「保存前改动预览」「只看改动」「恢复本页默认」） |
 | 27 | 开机自启 | 三平台用户级自启（Windows 装 `.vbs`，登录不弹窗口）+ 看门狗退避（5s→30s→300s，跑满 60 秒清零） | `scripts/install-autostart.mjs`（生成 `.vbs` 转调 `start-hidden.vbs`，卸载连带清旧 `.cmd`）+ `scripts/supervise.mjs`（子命令缺省 `run`，启动路径不必各自重复传） | 已实现 |
 | 28 | 开窗失败与超时回收 | 30 秒没注册就关掉自己开的窗口并回红卡 | `executor-claude.start` 起不来当场报错并回话题 | 不适用（`--bg` 同步返回会话 id，没有「等窗口注册」这一步） |
 | 29 | 工作区信任预置 | 写 `hasTrustDialogAccepted` 免得终端停在信任框 | 无（我们起后台会话，没有信任框） | 不适用 |
@@ -248,7 +251,7 @@ Claude Code 的 `PreToolUse(AskUserQuestion)` 钩子里有一条官方代答通�
 
 | # | 约定 | 参考做法（阈值/文案/顺序反过来会变味的地方） | 我们的落点 |
 | --- | --- | --- | --- |
-| C1 | 投递信封 | 每条消息前面加**短而稳**的 `[来自用户本人 · 飞书]（…直接执行）`；自动回复用另一个标记 `[来自用户本人 · 自动回复]`；会话开头讲一次规矩，让模型只做模式匹配 | `kernel/envelope.ts` + `hook-handlers.onSessionStart` |
+| C1 | 投递信封 | 飞书投进来的消息前面加**短而稳**的 `[来自用户本人 · 飞书]（…直接执行）`；会话开头讲一次规矩，让模型只做模式匹配。**自动回复不带信封**（负责人 2026-11-30 要求，模型不该看到包装） | `kernel/envelope.ts` + `hook-handlers.onSessionStart` |
 | C2 | 等作答 | away 档等 **1800 秒**；期间每 **3 秒**重探在场，人一回来立刻交还终端；等太久落 `timeout` 而不是「答过了」 | `questions.waitForAnswer` + `runtime.onAsk/onPermission` |
 | C3 | 长回复分段 | `chunkChars` **4000** 切段、段间 **1000ms**（飞书 5 QPS）；先截断再分段 = 分段是死代码 | `hook-handlers.splitChunks` + outbox 的 `not_before` |
 | C4 | 通知卡片 | 一条卡片：标题=窗口名、绿色；`📁`/`🕐`/`📦` **各占一个 markdown 元素**（同元素里的单换行会被折成一段） | `kernel/notice-card.ts` + `card.renderNoticeCard` |
@@ -297,7 +300,7 @@ Claude Code 的 `PreToolUse(AskUserQuestion)` 钩子里有一条官方代答通�
 把卡片 JSON 弄坏 → 4 项红。
 
 自动回复另有一条**到执行器**的整链测试（`tests/specs/routing/auto-reply.test.ts`）：策略命中 → 发件箱 → `executor.post`，
-断言正文带 `【自动回复】` 标记、冷却期内不重复发。
+断言正文**就是策略原话**（不带前缀）、冷却期内不重复发。
 
 ## 6. 桌面窗口
 
@@ -310,6 +313,35 @@ Claude Code 的 `PreToolUse(AskUserQuestion)` 钩子里有一条官方代答通�
   它自身上溯定位项目根，所以整个目录换个位置不会断。
   Windows 双击 `lingcub-ui.cmd`；macOS/Linux 用 `scripts/launch-ui.sh`（Linux 另附 `.desktop`）。
 - 实例登记写在 `data/ui.json`（port / token / pid）；只有 pid 还活着才算「在跑」，面板关闭时删登记。
+
+**一键打开（2026-12-01 补齐）**：
+
+| 环节 | 谁负责 | 说明 |
+| --- | --- | --- |
+| 桌面 / 开始菜单快捷方式 | `scripts/install-app-shortcuts.mjs`（`--apply` 才写盘） | 目标指向根目录 `lingcub-ui.vbs`，不是 `.cmd`——双击 .cmd 会闪控制台黑窗口，用户看到的是终端不是应用 |
+| 无控制台拉起 | `lingcub-ui.vbs` | wscript 窗口样式 `0`，转调 `scripts/launch-ui.mjs` |
+| 起服务 / 复用 | `scripts/launch-ui.mjs` | 已有实例就复用，没有就 detached 起 `ui --no-open` 并等 `/healthz` |
+| 开窗口 | `src/desktop/open-window.ts` | Chrome → Edge → 系统默认；`--app=<url>` 无地址栏 + `--window-size=1280,860` |
+
+两个必须遵守的点（都踩过）：
+
+- 入口脚本开窗必须 `await`：脚本发完 spawn 就退进程，fire-and-forget 的子进程会被直接掐掉，
+  表现是「服务起来了但没窗口」。服务端不受影响（它长活），所以只在入口暴露。
+- 开窗成功以 `spawn` 事件为准，不是 spawn 调用返回：浏览器不存在时 `error` 在下一个 tick 才发，
+  早退的成功会骗人。
+
+**「看着像应用而不是浏览器」的四件事**（参考实现 `feishu-bridge-claude/setup/launch-ui.js` 同款）：
+
+| 项 | 做法 | 不做的后果（实测） |
+| --- | --- | --- |
+| 专用 profile | `--user-data-dir=data/ui-profile` | 浏览器已在跑时请求转交老进程，`--window-size`/`--window-position` 被丢弃 |
+| favicon | 页面 `<link rel="icon" href="/ui/favicon.ico">` | Chromium 任务栏图标取页面 favicon 的 16px 帧，不声明就是浏览器自己的图标 |
+| 不加 `windowsHide` | 见 `open-window.ts` 注释 | 它把 STARTUPINFO 设成 `SW_HIDE`，浏览器开首窗用 `SW_SHOWDEFAULT` → 窗口建出来是隐藏的 |
+| 精简开关 | `--disable-extensions` 等 | 全新 profile 被塞进 PDF 扩展等，空目录几分钟涨到 530MB |
+
+原生控件（滚动条、标题栏、表单）的明暗由 `html { color-scheme }` 决定，与 CSS 变量是两套：
+只改 `data-theme` 会让暗色页面挂一条浅色原生滚动条。`theme.js` 每次应用主题时同步写 `color-scheme`，
+滚动条皮肤在 `src/desktop/ui/scrollbar.css`。
 
 **配置分层（解决 YAML 注释丢失）**：
 
@@ -383,7 +415,81 @@ node scripts/preflight.mjs          # 这次「订阅占用」应为 ✔
 2. **只杀别人的消费者**：顺着父子链认「lingcub → node 包装 → lark-cli」，自己的不动；
 3. 回滚时打印快照里的旧看门狗启动命令，照着它能一键把旧桥接拉回来。
 
-## 9. 明确不做
+## 9. 停机与恢复（暂停后台自动化）
+
+要临时或长期停掉常驻调度时按本节做。**顺序错了会被看门狗拉回来**：看门狗只把退出码 0 当正常结束，
+其它退出码都退避重试（5s→30s→300s，跑满 60 秒清零，`scripts/supervise.mjs:36-49`）。
+
+### 9.1 运行链路
+
+```text
+Startup\lingcub.vbs → scripts\start-hidden.vbs → scripts\supervise.mjs → dist\main.js run
+                                                                          ├─ dws event +listen-im ×3
+                                                                          └─ lark-cli event consume ×2
+```
+
+- 单实例锁：`data/lingcub.lock`（pid，`kernel/runtime.ts:85`）。
+- 钩子端点：`data/hooks.json`（port/token/pid）；claude 的 Stop / Notification / PreToolUse /
+  PermissionRequest / SessionStart 都 POST 到它（`main.ts:113-211` 装，`runtime.ts:587-598` 起）。
+- 主动重启：面板写 `data/restart-request` → 本次以退出码 75 结束 → 看门狗立刻拉起新进程
+  （`kernel/runtime.ts:626-634,700-706`）。
+
+### 9.2 暂停
+
+1. **停常驻（含看门狗与订阅）**。只停 `dist/main.js run` 没用，5 秒内会被拉起；要对看门狗的进程树动手：
+
+   ```bash
+   # Windows（PowerShell）：先找 supervise.mjs 的 pid
+   powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'supervise.mjs' } | Select-Object ProcessId,CommandLine"
+   taskkill /PID <supervise pid> /T /F
+   ```
+
+   macOS / Linux 直接 `kill <supervise pid>`：看门狗收到 SIGTERM 会 abort 并结束子进程。
+2. **停登录自启**（只在需要跨登录保持暂停时做，否则下次登录会自己回来）：
+
+   ```bash
+   node scripts/install-autostart.mjs --uninstall --apply
+   ```
+
+   Windows 删 `%APPDATA%\...\Startup\lingcub.vbs`；macOS / Linux 的卸载只删 plist / unit 文件，
+   还要 `launchctl unload …` / `systemctl --user disable --now lingcub.service` 才真的不启动。
+3. **清钩子**（不清也能停，但之后每次 Stop 都会起一个连不上端点的 node）。没有现成的卸载子命令：
+   按 `hook install` 写入的形状反着删——只删 `command` 含 `lingcub` 的条目，写回前先备份。
+
+   - live `~/.claude/settings.json`：删 `hooks.*[*].hooks[*]` 里 `command` 含 `lingcub` 的条目，
+     其它来源（codegraph、guard-root-path 之类）原样保留。
+   - CC Switch：本机实测所有 claude 服务商都是 `commonConfigEnabled=true`，钩子集中在
+     `settings.common_config_claude` 一处；有 `commonConfigEnabled=false` 的服务商时它自身那份也要删。
+     **写库前必须退出 cc-switch**：它有内存态，退出时会用内存整体覆盖库（`plugin-kit/cc-switch.ts:14-17`）。
+     先备份 `cc-switch.db`（含 `-wal` / `-shm`），删同样的条目，再提交。
+
+### 9.3 恢复
+
+```bash
+wscript scripts\start-hidden.vbs            # Windows：隐藏窗口起看门狗 + 常驻（macOS / Linux：scripts/run-lingcub.sh）
+node scripts/install-autostart.mjs --apply  # 重装登录自启（如已卸）
+node dist/main.js hook install --apply      # 重装 live + CC Switch 钩子（cc-switch 必须先退出）
+node dist/main.js doctor                    # 自检：档位、插件、端口、订阅
+```
+
+### 9.4 停机期间的状态与缺口
+
+- 已经在跑的 claude / dsh 窗口不会被停；但它们的 Stop 钩子结果回不到飞书 / 钉钉，**停机期间的结果不补发**。
+- 钉钉事件是推送型，断线即丢；飞书 CLI 按消费游标消费，可能补。
+- `data/lingcub.lock`、`data/hooks.json` 会留成僵死文件：下次启动 `acquireLock` 按 pid 判活并清锁，
+  `hooks.json` 被新端点覆盖。
+- 库与事件游标都在 `data/lingcub.db`，停机不重置；未投递的 outbox 会在重启后继续重试（到上限进死信）。
+
+### 9.5 判据（停干净 / 恢复成功）
+
+| 检查 | 停干净 | 恢复成功 |
+| --- | --- | --- |
+| 进程 | 无 `supervise.mjs` / `dist/main.js run` / `listen-im` / `event consume` | 以上各一份（`dws.exe`、`lark-cli.exe` 是包装进程的子进程） |
+| 端点 | `hooks.json` 里的 port 不监听 | `data/hooks.json` 存在且端口在监听 |
+| 钩子 | live 与 CC Switch 库里 `lingcub` 零命中 | 两边各回 5 条（Stop / Notification / PreToolUse / PermissionRequest / SessionStart） |
+| 自启 | Startup 无 `lingcub.vbs` | 有 |
+
+## 10. 明确不做
 
 - 不做 Electron / 不做远程访问（配置页只在本机）
 - 不做「一个应用变多个机器人」（飞书一对一，改不了）

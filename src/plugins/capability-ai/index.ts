@@ -44,6 +44,8 @@ const ConfigSchema = z
     /** 一次性调用；prompt 走 stdin，不塞命令行 */
     args: z.array(z.string()).default(['-p', '--output-format', 'text']),
     prompt: z.string().default('prompts/summarize.md'),
+    /** 意图判定用的提示词：只出 intent/confidence/rationale，不做摘要 */
+    routePrompt: z.string().default('prompts/route.md'),
     timeoutMs: z.number().int().positive().default(90_000),
     maxChars: z.number().int().positive().default(120),
   })
@@ -106,6 +108,46 @@ const AnalysisOutput = z.object({
   entities: z.array(z.string().min(1)).max(5).optional(),
 })
 
+/** 路由四桶与 `src/routing/intents.ts` 必须一致；这里独立声明，避免插件反向依赖内核模块的运行时。 */
+const ROUTE_INTENTS = ['create-window', 'consult', 'relay', 'none'] as const
+
+const RouteOutput = z.object({
+  intent: z.enum(ROUTE_INTENTS),
+  confidence: z.number().min(0).max(1),
+  rationale: z.string().min(1).max(200),
+})
+
+export type ParsedRoute = { intent: (typeof ROUTE_INTENTS)[number]; confidence: number; rationale: string }
+
+/** 解析意图判定的输出；给不出合法 JSON 就返回 undefined，由调用方决定降级。 */
+export function parseRouteOutput(stdout: string): ParsedRoute | undefined {
+  const parsed = RouteOutput.safeParse(extractJson(stdout))
+  if (!parsed.success) return undefined
+  const rationale = parsed.data.rationale.replace(/\s+/g, ' ').trim()
+  if (!rationale) return undefined
+  return { intent: parsed.data.intent, confidence: parsed.data.confidence, rationale: rationale.slice(0, 120) }
+}
+
+/** 意图判定的任务正文：只给当前消息，不做摘要、不带长历史（判意图不需要）。 */
+export function buildRouteTask(event: z.infer<typeof EventInput>, persona: string): string {
+  const body = stripDwsMediaNotice(event.text).trim()
+  return [
+    persona,
+    '',
+    '## 当前消息（只判定，不要回答）',
+    `来源：${event.source}`,
+    `会话：${event.channel.kind} ${event.channel.name ?? event.channel.id}`,
+    `发送人：${event.actor.name ?? event.actor.id}`,
+    `时间：${hhmm(event.occurredAt)}`,
+    '<message>',
+    body || '（空/媒体消息）',
+    '</message>',
+    '',
+    // 模型很容易顺手把消息里的问题答了（实测两次），末尾再压一遍格式。
+    '只输出一行 JSON（intent/confidence/rationale），不要回答问题、不要解释、不要清单。',
+  ].join('\n')
+}
+
 const clipText = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max)}…` : t
@@ -151,13 +193,18 @@ export const manifest: ManifestV2 = {
   v: 2,
   id: 'capability-ai',
   roles: ['capability'],
-  provides: [{ name: 'ai.summarize', effect: 'none' }],
+  provides: [
+    { name: 'ai.summarize', effect: 'none' },
+    { name: 'ai.route', effect: 'none' },
+    { name: 'ai.ask', effect: 'none' },
+  ],
   config: ConfigSchema,
 }
 
 export function setup(ctx: PluginContextV2): void {
   const cfg = ctx.config as Config
   let persona = ''
+  let routePersona = ''
 
   ctx.provide(
     'ai.summarize',
@@ -196,6 +243,62 @@ export function setup(ctx: PluginContextV2): void {
       const analysis = parseAnalysis(r.stdout, cfg.maxChars)
       if (!analysis) throw new Error(`摘要模型输出无有效 JSON：${r.stdout.trim().slice(0, 300)}`)
       return { ...analysis, model: cfg.binary }
+    },
+  )
+
+  ctx.provide(
+    'ai.route',
+    {
+      input: z.object({ event: EventInput }),
+      output: z.object({
+        intent: z.enum(ROUTE_INTENTS),
+        confidence: z.number(),
+        rationale: z.string(),
+        model: z.string(),
+      }),
+      timeoutMs: cfg.timeoutMs,
+    },
+    async (input) => {
+      routePersona ||= readFileSync(resolve(cfg.routePrompt), 'utf8')
+      const task = buildRouteTask(input.event, routePersona)
+      const r = await runClaudeOnce({
+        binary: cfg.binary,
+        args: cfg.args,
+        input: task,
+        timeoutMs: cfg.timeoutMs,
+        purpose: 'route',
+      })
+      if (r.code !== 0) {
+        throw new Error(`意图模型退出码 ${r.code ?? 'null'}：${r.stderr.trim().slice(0, 300)}`)
+      }
+      const route = parseRouteOutput(r.stdout)
+      if (!route) throw new Error(`意图模型输出无有效 JSON：${r.stdout.trim().slice(0, 300)}`)
+      return { ...route, model: cfg.binary }
+    },
+  )
+
+  // 一次性问答：调用方给什么提示词就喂什么（不加人设、不套模板），原样进 stdin。
+  ctx.provide(
+    'ai.ask',
+    {
+      input: z.object({ task: z.string().min(1), timeoutMs: z.number().int().positive().optional() }),
+      output: z.object({ text: z.string() }),
+      timeoutMs: cfg.timeoutMs + 5_000,
+    },
+    async (input) => {
+      // 调用方可以要求更长/更短，但不能超过配置上限：能力自身的超时闸在 cfg.timeoutMs 上。
+      const timeoutMs = Math.min(input.timeoutMs ?? cfg.timeoutMs, cfg.timeoutMs)
+      const r = await runClaudeOnce({
+        binary: cfg.binary,
+        args: cfg.args,
+        input: input.task,
+        timeoutMs,
+        purpose: 'ask',
+      })
+      if (r.code !== 0) {
+        throw new Error(`一次性模型退出码 ${r.code ?? 'null'}：${r.stderr.trim().slice(0, 300)}`)
+      }
+      return { text: r.stdout.trim() }
     },
   )
 }

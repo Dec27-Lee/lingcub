@@ -1,0 +1,72 @@
+/**
+ * 滚动条皮肤 —— DSH `scrollbar.css` 的等价实现，是四个 `--dsw-alias-scrollbar-*` token 的唯一消费者。
+ *
+ * 没有这一层，每个可滚动区域都会画浏览器原生滚动条：它不认主题，暗色页面上挂一条浅色原生条。
+ * 规则挂在 `body` 上而不是 `html`：token 声明在 `body`（tokens.css 里也是），
+ * 自定义属性只向下继承，写 `html` 会解析成无效值、滑块全部变透明。
+ *
+ * 两条路径互斥，且这个开关是必须的（DSH 实测）：只要设了非 `auto` 的 `scrollbar-width`，
+ * Chromium/Safari 就会丢弃所有 `::-webkit-scrollbar*` 规则，包括 `:hover`；所以标准属性只在
+ * 不支持 `::-webkit-scrollbar` 的引擎（Firefox）上生效，WebKit 系走伪元素路径。
+ */
+
+@property --dsh-scrollbar-thumb {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --dsh-scrollbar-thumb-hover {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+body {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l1);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l1);
+  --dsh-scrollbar-track-margin: 0px;
+  --dsh-scrollbar-width: 8px;
+}
+
+/* 浮层（抽屉、命令面板）用自己的高度层：l2 那对颜色 */
+.drawer,
+.palette {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  body,
+  body * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: var(--dsh-scrollbar-width);
+  height: var(--dsh-scrollbar-width);
+}
+
+/* 轨道透明：滑块要能对着它下面任意底色都可读，只有滑块带 token 颜色 */
+::-webkit-scrollbar-track {
+  margin-block: var(--dsh-scrollbar-track-margin);
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--dsh-scrollbar-thumb);
+}
+
+@media (hover: hover) {
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--dsh-scrollbar-thumb-hover);
+  }
+}
+
+/* 两条滚动条交汇的角：没有单独 token，跟透明轨道一致，别露 UA 的不透明默认色 */
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

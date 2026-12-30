@@ -109,6 +109,6 @@ export function setup(ctx: PluginContextV2): void {
     }
     inflight.add(req.requestId)
     // 关键：订阅里不许等 30 秒（事件总线单个 handler 5 秒超时，超时会重投 → 一次点击开出五个窗口）
-    void open(req).finally(() => inflight.delete(req.requestId))
+    ctx.background(`开窗 ${req.requestId}`, () => open(req).finally(() => inflight.delete(req.requestId)))
   })
 }

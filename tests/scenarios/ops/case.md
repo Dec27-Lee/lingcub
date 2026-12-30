@@ -1,12 +1,12 @@
 # ops 场景说明（case.md）
 
-- **层级目录**：`tests/specs/ops/`（5 个用例文件，18 条断言）
+- **层级目录**：`tests/specs/ops/`（6 个用例文件，23 条断言）
 - **执行真相**：[suite.yaml](suite.yaml)（runner 只读它；本文件给人看）
 - **规范**：[../../README.md](../../README.md)
 
 ## 1. 这一层管什么
 
-运维脚本：开机自启目标解析、看门狗退避、切换库与切换前预检、钩子安装与 CC Switch 同步。
+运维脚本：开机自启目标解析、桌面快捷方式安装、看门狗退避、切换库与切换前预检、钩子安装与 CC Switch 同步。
 
 ## 2. 不管什么
 
@@ -28,10 +28,12 @@
 | `OPS-UNIT-003` | unit | P2 | `supervise.test.ts` | 3 | 看门狗：不给子命令时默认 run |
 | `OPS-UNIT-004` | unit | P2 | `switch-preflight.test.ts` | 4 | 切换检查：场景开关与插件配套 |
 | `OPS-E2E-005` | e2e | P2 | `switch.test.ts` | 7 | 切换预演：列出四步且声明「没做任何事」 |
+| `OPS-UNIT-006` | unit | P2 | `app-shortcuts.test.ts` | 5 | 快捷方式：Windows 装桌面 + 开始菜单两处，指向无控制台的 .vbs |
 
 ## 5. 夹具与清理
 
 安装类用例只写 `mkdtemp` 目录的 `settings.json`；`--apply` 场景由 `LINGCUB_SWITCH_CONFIRM` 第二道闸挡住，不触真实配置。
+快捷方式用例只验生成的数据（写到哪、指向谁、命令长什么样），不写盘——它动的是用户桌面。
 
 ## 6. 单跑
 

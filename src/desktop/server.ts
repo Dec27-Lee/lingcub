@@ -9,12 +9,15 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
-import { loadConfigLayered, loadProjects, writeOverlay } from '../kernel/config.ts'
+import { loadConfigLayered, loadProjects, writeOverlay, type Config } from '../kernel/config.ts'
 import { type ConfigField, describeConfig } from '../kernel/config-schema.ts'
+import { configOwnerViews } from './plugin-config.ts'
 import { assemble, PLUGIN_DIR } from '../kernel/wiring.ts'
 import { openStore } from '../kernel/store.ts'
 import { loadRules } from '../routing/rules.ts'
+import { normalizePolicies } from '../routing/auto-reply.ts'
 import { clearUiInfo, writeUiInfo } from './registry.ts'
+import { openPanelWindow } from './open-window.ts'
 import { summarizeWorkstation } from '../domain/workstation.ts'
 import { pluginStatuses, togglePlugin, UnknownPluginError } from './plugins.ts'
 import { discoverUi, readUiAsset } from './ui-catalog.ts'
@@ -28,8 +31,49 @@ function appPageHtml(): string {
   return appPageCache
 }
 
-function appPage(token: string, fields: ConfigField[]): string {
-  return appPageHtml().replace('__TOKEN__', JSON.stringify(token)).replace('__FIELDS__', JSON.stringify(fields))
+function appPage(token: string, fields: ConfigField[], owners: unknown): string {
+  // 用函数式替换：JSON 里出现 `$&`、`$'` 这类片段时，字符串替换会把它们当占位符吃掉
+  // replaceAll：__UI_TOKEN__ 在 <link>/<script> 里出现多次，只替第一处会让样式整片 404
+  return appPageHtml()
+    .replaceAll('__TOKEN__', () => JSON.stringify(token))
+    .replaceAll('__UI_TOKEN__', () => encodeURIComponent(token))
+    .replaceAll('__FIELDS__', () => JSON.stringify(fields))
+    .replaceAll('__OWNERS__', () => JSON.stringify(owners))
+}
+
+/** 配置段名 → 插件 id（配置页按插件出菜单用）。场景没写 plugin 时按 `scenario-<id>` 约定补。 */
+function pluginSections(config: Config): {
+  sources: Record<string, string>
+  channels: Record<string, string>
+  classifiers: Record<string, string>
+  scenarios: Record<string, string>
+} {
+  const pick = (map: Record<string, { plugin?: string }>): Record<string, string> =>
+    Object.fromEntries(Object.entries(map).map(([name, entry]) => [name, entry.plugin ?? '']))
+  const scenarios = Object.fromEntries(
+    // 注意用 ||：`plugin: ''` 这种空串不能被 ?? 放过，否则整段字段会掉回「通用配置」
+    Object.entries(config.scenarios ?? {}).map(([name, entry]) => [name, entry.plugin || `scenario-${name}`]),
+  )
+  return { sources: pick(config.sources), channels: pick(config.channels), classifiers: pick(config.classifiers), scenarios }
+}
+
+/** 桌面壳自己的静态资源（样式、主题脚本、图标）：白名单，别的路径一律不认。 */
+const UI_FILES = new Set(['tokens.css', 'components.css', 'layout.css', 'scrollbar.css', 'theme.js', 'favicon.ico'])
+
+/** 按扩展名给 Content-Type：漏一个浏览器就会拒绝渲染或干脆当下载。 */
+function mimeOf(name: string): string {
+  if (name.endsWith('.css')) return 'text/css; charset=utf-8'
+  if (name.endsWith('.ico')) return 'image/x-icon'
+  return 'text/javascript; charset=utf-8'
+}
+
+function uiAsset(name: string): Buffer | null {
+  if (!UI_FILES.has(name)) return null
+  try {
+    return readFileSync(new URL(`./ui/${name}`, import.meta.url))
+  } catch {
+    return null
+  }
 }
 
 // 页面字段从配置本身推出来（见 kernel/config-schema.ts），不再维护白名单：
@@ -76,6 +120,10 @@ function coerce(field: ConfigField, raw: unknown): unknown {
       } catch {
         return undefined
       }
+    }
+    case 'policies': {
+      // 结构化编辑器交上来的草稿：规范化交给纯函数，写错了它自己抛（带中文原因）
+      return normalizePolicies(raw)
     }
     case 'readonly':
       return undefined
@@ -350,88 +398,24 @@ async function snapshot(root: string): Promise<Snapshot> {
   }
 }
 
-const TRACE_PAGE = (token: string): string => `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>幺幺零 · 消息追踪</title>
-<style>:root{color-scheme:light dark}body{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;padding:20px 24px;max-width:1100px}
-input{font:inherit;width:360px;padding:4px}button{font:inherit;padding:4px 10px;margin-left:6px}
-pre{white-space:pre-wrap;word-break:break-all;background:rgba(127,127,127,.08);padding:12px;border-radius:6px}
-a{color:inherit}h2{font-size:13px;margin:20px 0 6px;opacity:.6}table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-align:top}td:first-child{white-space:nowrap;opacity:.6;width:1%}.ok{color:#1a7f37}.warn{color:#c33}</style></head><body>
-<h1>幺幺零 · 消息追踪</h1>
-<p><a href="/?t=${token}">← 返回面板</a></p>
-<p><input id="id" placeholder="eventId"><button id="go">查看</button></p>
-<div id="out">输入 eventId，查看 原始事件 → AI 分析 → 分发决策 → 发件箱 / 会话。</div>
-<script>
-const T=${JSON.stringify(token)};
-const out=document.getElementById('out'), input=document.getElementById('id');
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const row=(k,v)=>'<tr><td>'+esc(k)+'</td><td>'+esc(v??'—')+'</td></tr>';
-const table=rows=>'<table>'+rows+'</table>';
-function render(t){
-  const e=t.event||{};
-  const aEv=(t.events||[]).find(x=>x.kind==='message.analyzed');
-  const dEv=(t.events||[]).find(x=>x.kind==='distribution.decided');
-  const a=aEv&&aEv.payload?aEv.payload.analysis:null;
-  const d=dEv&&dEv.payload?dEv.payload.decision:null;
-  let h='<h2>原始事件</h2>'+table(row('id',e.id)+row('来源',e.source)+row('时间',e.receivedAt)+row('会话',e.channel&&(e.channel.name||e.channel.id))+row('发送者',e.actor&&(e.actor.name||e.actor.id))+row('正文',e.text));
-  h+='<h2>AI 分析</h2>'+(a?table(row('状态',a.status)+row('attempt',a.attempt||1)+row('来源',a.origin||'live')+row('摘要',a.summary)+row('紧急度',a.urgency)+row('实体',(a.entities||[]).join('、'))+row('上下文',a.contextVia+' · '+a.contextCount+' 条')+row('模型',a.model)+row('耗时',a.latencyMs!==undefined?a.latencyMs+'ms':'—')+row('错误',a.error)):'<div class="warn">未找到 message.analyzed</div>');
-  h+='<h2>分发决策</h2>'+(d?table(row('规则',d.ruleId||'none')+row('出口',(d.targets||[]).join('、')||'none')):'<div class="warn">未找到 distribution.decided</div>');
-  const ob=(t.outbox||[]); h+='<h2>发件箱</h2>'+(ob.length?table(ob.map(x=>row('#'+x.id,x.status+' · '+x.dedupeKey+' · '+(x.action&&x.action.kind)+' attempts='+x.attempts+(x.lastError?' · '+x.lastError:''))).join('')):'<div>暂无</div>');
-  const ss=(t.sessions||[]); h+='<h2>会话</h2>'+(ss.length?table(ss.map(x=>row(x.id,x.status+' · '+x.workspace+' · '+(x.title||''))).join('')):'<div>暂无</div>');
-  const os=(t.outcomes||[]); h+='<h2>结果回执</h2>'+(os.length?os.map(x=>'<div class="ok">'+esc(x.payload&&x.payload.text||'')+'</div>').join(''):'<div>暂无</div>');
-  const ws=(t.works||[]); h+='<h2>工作项</h2>'+(ws.length?table(ws.map(x=>row(x.id,x.status+' · '+x.project+' · '+(x.sessionId||'未开窗'))).join('')):'<div>暂无</div>');
-  h+='<details><summary>原始 JSON</summary><pre>'+esc(JSON.stringify(t,null,2))+'</pre></details>';
-  out.innerHTML=h;
+/** 消息追踪页：与主面板同一套三层样式，页面上不写死颜色与字体。懒读，理由同 appPageHtml。 */
+let tracePageCache: string | undefined
+function tracePageHtml(): string {
+  tracePageCache ??= readFileSync(new URL('./trace-page.html', import.meta.url), 'utf8')
+  return tracePageCache
 }
-async function load(){
-  const eventId=input.value.trim(); if(!eventId){out.textContent='缺少 eventId';return}
-  out.textContent='读取中…';
-  try{
-    const r=await fetch('/api/trace?t='+T+'&eventId='+encodeURIComponent(eventId));
-    const d=await r.json();
-    if(d.ok) render(d.trace); else out.textContent='失败：'+(d.error||'未知');
-  }catch(e){out.textContent='失败：'+e.message}
+
+/** 把页面占位符换成真令牌。用函数式 replaceAll：值里出现 `$&` 之类不会把替换串当成模式。 */
+function tracePage(token: string): string {
+  const uiToken = encodeURIComponent(token)
+  return tracePageHtml()
+    .replaceAll('__TOKEN__', () => JSON.stringify(token))
+    .replaceAll('__UI_TOKEN__', () => uiToken)
 }
-document.getElementById('go').onclick=load;
-input.addEventListener('keydown',e=>{if(e.key==='Enter')load()});
-const q=new URLSearchParams(location.search).get('eventId');
-if(q){input.value=q;load()}
-</script></body></html>`
 
 function send(res: ServerResponse, status: number, type: string, body: string): void {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
   res.end(body)
-}
-
-/** 用 Chromium/Edge 的 --app 起一个无地址栏窗口；没有就退回默认浏览器。 */
-function openAppWindow(url: string): void {
-  // 延迟 import，避免面板本身在无父子进程环境里也拉起子进程
-  void import('node:child_process').then(({ spawn }) => {
-    const candidates =
-      process.platform === 'win32'
-        ? [
-            'C:/Program Files/Google/Chrome/Application/chrome.exe',
-            'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-            'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-            'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-          ]
-        : process.platform === 'darwin'
-          ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-          : ['google-chrome', 'chromium', 'chromium-browser']
-    const bin = candidates.find((c) => (c.includes('/') ? existsSync(c) : true))
-    const args = ['--app=' + url, '--window-size=980,760']
-    try {
-      const child = bin
-        ? spawn(bin, args, { detached: true, stdio: 'ignore', windowsHide: true })
-        : spawn(
-            process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open',
-            process.platform === 'win32' ? ['/c', 'start', '', url] : [url],
-            { detached: true, stdio: 'ignore' },
-          )
-      child.unref()
-    } catch {
-      process.stderr.write(`打开窗口失败，请手动访问：${url}\n`)
-    }
-  })
 }
 
 function readBody(req: IncomingMessage, limit = 64 * 1024): Promise<string> {
@@ -465,17 +449,42 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
     // 探活不校验令牌：它只回 ok，不含任何状态
     if (url.pathname === '/healthz') return send(res, 200, 'text/plain', 'ok')
     // 插件静态页不接触宿主 API，也不需要把宿主令牌带进 iframe；只允许只读静态资源。
-    if (!url.pathname.startsWith('/plugin-ui/') && url.searchParams.get('t') !== token) {
+    // /ui/ 同理：它是**样式与图标**，插件 iframe 里要加载同一套 token 才不会各写一份；
+    // 白名单在 uiAsset 里（只认那几个文件名），泄漏不出任何状态。
+    const staticForIframe = url.pathname.startsWith('/plugin-ui/') || url.pathname.startsWith('/ui/')
+    if (!staticForIframe && url.searchParams.get('t') !== token) {
       return send(res, 403, 'text/plain', '令牌无效')
     }
 
     if (url.pathname === '/') {
       // 页面字段从当前生效配置推出来：加一个配置项不用改这里
       const cfgNow = loadConfigLayered(configPath, overlayPath)
-      return send(res, 200, 'text/html; charset=utf-8', appPage(token, describeConfig(cfgNow)))
+      const fields = describeConfig(cfgNow)
+      // configOwnerViews 会把 owner 盖在字段副本上；页面要用**盖过章的那份**，否则过滤不出东西
+      const views = configOwnerViews(fields, pluginSections(cfgNow))
+      const stamped = views.flatMap((v) => v.fields)
+      return send(
+        res,
+        200,
+        'text/html; charset=utf-8',
+        appPage(
+          token,
+          stamped,
+          views.map((v) => ({ owner: v.owner, label: v.label, segment: v.segment, count: v.fields.length })),
+        ),
+      )
+    }
+    // 桌面壳的样式、主题脚本与图标：和首页一样要带令牌，白名单之外一律 404
+    if (url.pathname.startsWith('/ui/')) {
+      const name = url.pathname.slice('/ui/'.length)
+      const body = uiAsset(name)
+      if (!body) return send(res, 404, 'text/plain; charset=utf-8', '资源不存在')
+      res.writeHead(200, { 'content-type': mimeOf(name), 'cache-control': 'no-store' })
+      res.end(body)
+      return
     }
     if (url.pathname === '/trace') {
-      return send(res, 200, 'text/html; charset=utf-8', TRACE_PAGE(token))
+      return send(res, 200, 'text/html; charset=utf-8', tracePage(token))
     }
     if (url.pathname.startsWith('/plugin-ui/')) {
       const rest = url.pathname.slice('/plugin-ui/'.length)
@@ -748,7 +757,14 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
               rejected.push(`${path}：页面上没有这一项（执行器参数、命令行、字段映射不给改）`)
               continue
             }
-            const value = coerce(field, rawValue)
+            let value: unknown
+            try {
+              value = coerce(field, rawValue)
+            } catch (e: unknown) {
+              // 策略这类结构化字段自己带原因（第几条、哪个条件不对），原样报给页面
+              rejected.push(`${path}：${e instanceof Error ? e.message : String(e)}`)
+              continue
+            }
             if (value === undefined) {
               rejected.push(`${path}：值不合法（${String(rawValue)}）`)
               continue
@@ -804,6 +820,7 @@ export async function startUi(opts: UiOptions): Promise<UiHandle> {
   // 登记起来：三端入口再点一次就复用这个实例，不会堆出第二个服务
   writeUiInfo(opts.root, { port, token, pid: process.pid, url })
   resetIdle()
-  if (opts.open) openAppWindow(url)
+  // 只发起、不等窗口：面板进程本来就长活，spawn 一定会跑完
+  if (opts.open) void openPanelWindow(url, opts.root)
   return { url, port, close }
 }

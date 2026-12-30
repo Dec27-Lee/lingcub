@@ -50,6 +50,7 @@ scenarios:
     status: ready
     command: node --experimental-strip-types --test tests/specs/plugins/channel-dingtalk.test.ts
     assertions:
+      - 钉钉直发模板带 --yes：服务里没有 stdin，不加会被 dws 以 code=3 拒发
       - 钉钉渠道：双 consume 只开一个也能入站，事件进 events + event_log
       - 钉钉渠道：回执走模板参数，成功取 message_id；失败按 code 抛错
     timeoutSec: 60
@@ -287,6 +288,30 @@ scenarios:
       - 开窗向导：claude 走 terminal 模式
     timeoutSec: 60
     file: tests/specs/plugins/scenario-console-open.test.ts
+  - id: PLUG-INT-030
+    title: "开窗向导第三步：选完工作区先问「新开还是接续」"
+    layer: integration
+    priority: P1
+    tags:
+      - plugins
+      - scenario
+      - console
+      - open
+      - resume
+      - integration
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/scenario-console-session-choice.test.ts
+    assertions:
+      - 开窗向导第三步：选完工作区先问「新开还是接续」，不直接开窗
+      - 开窗向导第三步「新开会话」：恰好一条 open_session，不含 resumeSessionId
+      - 开窗向导第三步「接续」：只列未在跑、非空、目录还在的会话
+      - 开窗向导第三步：没有可接续会话就直接新开，不发问句卡
+      - 开窗向导第三步：dsh 没有恢复入口，选完工作区直接新开（headless）
+      - 开窗向导第三步：列历史会话失败时退化成直接新开，不把用户卡住
+      - 接续回调（新话题）：开窗动作带 resumeSessionId 与来源，不是 session.start
+      - 换会话回调（已绑话题）：仍走 session.start 并把话题改绑
+    timeoutSec: 60
+    file: tests/specs/plugins/scenario-console-session-choice.test.ts
   - id: PLUG-UNIT-017
     title: "#resume：列出未在跑的历史会话，卡片带 sid/rebind"
     layer: unit
@@ -527,3 +552,152 @@ scenarios:
       - terminal：等不到注册就失败，不假装 opened
     timeoutSec: 60
     file: tests/specs/plugins/terminal-launcher.test.ts
+  - id: PLUG-UNIT-031
+    title: 意图判定接线：规则优先、模型兜底、来源过滤
+    layer: unit
+    priority: P0
+    tags:
+      - plugins
+      - distribution
+      - intents
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/distribution-intents.test.ts
+    assertions:
+      - 规则命中：意图来自规则表，不调模型
+      - 规则没命中：交给 ai.route，模型的意图写进决策载荷
+      - 模型置信度低于门槛：按 none 处理，不乱派
+      - 模型失败：降级 none 并记下错误，分发照常进行
+      - 来源不在意图判定范围：不判意图、不调模型（钉钉保持原样）
+      - 出口规则可以按意图选：create-window 才给 dispatch
+    timeoutSec: 60
+    file: tests/specs/plugins/distribution-intents.test.ts
+  - id: PLUG-UNIT-032
+    title: 意图模型输出解析：四桶校验与容忍围栏
+    layer: unit
+    priority: P0
+    tags:
+      - plugins
+      - ai
+      - intents
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/capability-ai-route.test.ts
+    assertions:
+      - 解析意图 JSON：干净输出直接取四桶之一
+      - 解析意图 JSON：容忍 `json 围栏与前后废话，且压平日志换行
+      - 解析意图 JSON：不在四桶里的意图、缺字段、超范围置信度一律判不出
+      - 意图任务正文：带来源与发送人，不带历史（判意图不需要）
+      - 意图任务正文：空消息给出显式占位，不让模型面对空字符串
+    timeoutSec: 60
+    file: tests/specs/plugins/capability-ai-route.test.ts
+  - id: PLUG-UNIT-033
+    title: 飞书 token 保活：按窗口判到期，首次必跑
+    layer: unit
+    priority: P1
+    tags:
+      - plugins
+      - channel-feishu
+      - keepalive
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/channel-feishu-keepalive.test.ts
+    assertions:
+      - 从没跑过（0 或非法值）算到期：启动后第一次一定跑
+      - 没到窗口不跑：11 小时前跑过、窗口 12 小时 → 还没到期
+      - 到窗口就跑：正好 12 小时与超过 12 小时都算到期
+      - 窗口按配置走，不是写死 12 小时
+      - 时钟回拨（lastAt 在未来）：不跑，避免反复触发
+    timeoutSec: 60
+    file: tests/specs/plugins/channel-feishu-keepalive.test.ts
+  - id: PLUG-UNIT-034
+    title: 只读查询工具表：白名单、模板渲染、加载期拒写
+    layer: unit
+    priority: P1
+    tags:
+      - plugins
+      - query
+      - capability
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/capability-query.test.ts
+    assertions:
+      - 查询工具表：默认白名单只含读命令，逐条给真实命令形态
+      - query.run：参数按模板渲染进 argv，一个占位符一个元素（不拼 shell）
+      - 工具表加载期：写入/导出类子命令直接拒绝
+    timeoutSec: 60
+    file: tests/specs/plugins/capability-query.test.ts
+  - id: PLUG-UNIT-035
+    title: 咨询出口：两段式检索、降级与并发闸
+    layer: unit
+    priority: P1
+    tags:
+      - plugins
+      - consult
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/scenario-consult.test.ts
+    assertions:
+      - 资源清单：先把会话列表塞进检索计划提示词，模型不用自己编 ID
+      - 资源清单：工具需要具体 ID 参数时跳过并降级，不瞎填也不影响回答
+      - 闲聊（none）也回一句：不发起检索，只让模型说一句短话
+      - 多轮上下文：把「上一轮他说了什么、我答了什么」放进提示词
+      - replyToNone=false：闲聊完全不打扰
+      - 只在 consult 与 none 触发：建窗、代发、没判出意图的一概不动
+      - 检索计划不是合法 JSON 时降级：跳过检索直接回答，不把错误抛给用户
+      - 某条检索失败仍出答复：「工具不可用」写进资料，不打断其它条
+      - 检索计划最多 maxQueries 条：多给的一律不跑
+      - 检索工具清单：没配 tools 时从 query.list 现取，配了就不再问
+      - 答复回私聊：chatId 取事件会话，messageId 取根消息、没有则取消息 id
+      - 超长截断：截到上限并写明超出多少字，未超长原样返回
+      - 上下文能力缺失或报错都继续回答，只在提示词里记「没读到」
+      - AI 能力缺失时回一句明确的失败原因，不静默
+      - 并发闸：同一时刻只跑 1 条，排队 3 条，再多的丢弃并回「前面还有 X 条在查」
+    timeoutSec: 60
+    file: tests/specs/plugins/scenario-consult.test.ts
+  - id: PLUG-UNIT-036
+    title: 只在路由判出 relay 时动手：别的意图不调模型、不回话、不落草稿
+    layer: integration
+    priority: P1
+    tags:
+      - plugins
+      - scenario
+      - relay
+      - integration
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/scenario-relay.test.ts
+    assertions:
+      - 只在路由判出 relay 时动手：别的意图不调模型、不回话、不落草稿
+      - 没说钉钉还是飞书：按默认渠道出草稿，不逼人重说一遍
+      - 解析提示词带最近上下文：让模型把「结论/这个」整理成能直接发出的正文
+      - 解析失败就追问一句：不查人、不出草稿、不发送
+      - 重名：回一条带序号的选择，候选进待选表
+      - 选人后出草稿：正文 + 四条命令，没回「发」不发送
+      - 改：覆盖正文并重新贴草稿，原正文被替换
+      - 换人：重新查人，命中唯一就换收件人（正文不动）
+      - 取消：丢掉草稿，之后再说「发」也不会发送
+      - 「发」只发送一次：重复点不重发，幂等键就是草稿 id
+      - 缺能力就说清原因：没查询能力回「这个渠道暂时查不了人」，没解析能力回失败原因
+      - 名单里没有这个人：回「没找到」，不出草稿
+      - 飞书收件人走私聊发卡；飞书来源的回话走 notify.reply
+      - 发送失败回明确原因：死信后回一句，不自动重发
+    timeoutSec: 60
+    notes: 另有 2 条断言见用例文件
+    file: tests/specs/plugins/scenario-relay.test.ts
+  - id: PLUG-UNIT-037
+    title: 飞书回执：群里回话题、私聊引用但不建话题
+    layer: unit
+    priority: P1
+    tags:
+      - plugins
+      - channel
+      - feishu
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/plugins/channel-feishu-reply.test.ts
+    assertions:
+      - 私聊回执（inThread:false）：引用原消息但不带 --reply-in-thread
+      - 群里/话题回执（默认）：仍然 --reply-in-thread 回到话题里
+      - 私聊发卡（inThread:false）：同样引用但不建话题
+    timeoutSec: 60
+    file: tests/specs/plugins/channel-feishu-reply.test.ts

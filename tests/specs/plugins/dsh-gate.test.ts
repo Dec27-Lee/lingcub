@@ -6,13 +6,16 @@ import * as dshPlugin from '../../../src/plugins/executor-dsh-v2/index.ts'
 test('dsh 执行器：同工作区 60 秒内只起一个任务，第二个请求给明确失败原因', async () => {
   const emitted: { kind: string; payload: { reason?: string } }[] = []
   let started = 0
-  let handler: ((e: { payload: unknown }) => Promise<void>) | null = null
+  let handler: ((e: { payload: unknown }) => void) | null = null
   const ctx = {
     config: { binary: 'dsh', allowRoots: ['E:\\Develop_E'], terminal: false, timeoutMs: 1000 },
     log: () => {},
     registerPort: () => {},
     on: (_kind: string, fn: never) => {
       handler = fn
+    },
+    background: (_label: string, fn: () => Promise<void> | void) => {
+      void Promise.resolve().then(fn).catch(() => {})
     },
     emit: (kind: string, payload: { reason?: string }) => {
       emitted.push({ kind, payload })

@@ -10,6 +10,7 @@ import { routeToSession, type SessionLookup } from '../routing/session-route.ts'
 import { pickAnswer, pickPermissionAnswer } from './questions.ts'
 import { HELP_TEXT, parseAbsolutePathCommand, parseCommand } from '../routing/commands.ts'
 import { decideAutoReply } from '../routing/auto-reply.ts'
+import { turnFacts, type TurnFacts } from './turn-facts.ts'
 import { buildStatusCard, formatAgo, statusCardSignature } from './card-content.ts'
 import { buildNoticeCard } from './notice-card.ts'
 import { findDshTranscript, lastDshTurn } from './dsh-transcript.ts'
@@ -25,7 +26,7 @@ import type { Deliver, Outbox } from './outbox.ts'
 import type { Store } from './store.ts'
 import type { Ports } from './wiring.ts'
 import { existsSync } from 'node:fs'
-import { AUTO_REPLY_ENVELOPE, withEnvelope } from './envelope.ts'
+import { withEnvelope } from './envelope.ts'
 import { imageDayDir, replaceImageMarks } from './images.ts'
 import { formatElapsed, transcriptTitle } from './transcript.ts'
 import { basename, resolve, sep } from 'node:path'
@@ -165,6 +166,25 @@ export function isTransientCardError(message: string): boolean {
  */
 export function isLegacyCardError(message: string): boolean {
   return /schemaV2 card can not change schemaV1/i.test(message) || /200830/.test(message)
+}
+
+/**
+ * 状态卡入队键：必须带上「卡上现在画的是哪一版」。
+ *
+ * 发件箱是按 `dedupe_key` 唯一索引 `INSERT OR IGNORE` 的，键里只有「会话 + 新内容签名」时，
+ * 同一个签名**一辈子只能入队一次**。dsh 事实卡的文案只有「刚刚 / N 分钟前 / N 小时前」这几种，
+ * 全都用过一遍之后每次刷新都被当成重复丢掉——实测 2026-11-13：dsh 窗口的卡冻在
+ * 「⚪ 空闲 · 最近活跃 19 小时前」，「🟢 在跑 · 最近活跃 刚刚」的键命中的是 2026-11-12T01:38 那条旧行。
+ * 带上旧签名 = 只对「同一次跃迁」去重，内容绕回来还能再刷。
+ */
+export function cardEnqueueKey(sessionId: string, prevSignature: string | undefined, nextSignature: string): string {
+  return `${sessionId}\u0000${prevSignature ?? 'none'}\u0000${nextSignature}`
+}
+
+/** 库里这张卡实际画着的签名；`__pin_only__` 是置顶记账占位，不算画过卡。 */
+function currentCardSignature(store: Store, sessionId: string): string | undefined {
+  const raw = store.getCard(sessionId)
+  return raw && raw.signature !== '__pin_only__' ? raw.signature : undefined
 }
 
 /** 发件箱的投递实现：把 Action 交给对应端口。 */
@@ -352,7 +372,8 @@ export function createDeliver(deps: {
           { executor: session.executor, sessionId: session.sessionId, workspace: ws.root },
           // 固定信封：跨会话投递自带的那句英文声明说的是通道不是发送者，
           // 不套信封模型会把用户的话当成「另一个会话发来的」（参考项目同一处理）
-          withEnvelope(text),
+          // raw=true 是自动回复那条路：只发策略原话，不套任何包装
+          action.raw ? text : withEnvelope(text),
         )
         store.touchSession(session.id)
         log('info', `已投递到会话 ${session.id}（${session.executor}：${session.sessionId}）`)
@@ -363,7 +384,13 @@ export function createDeliver(deps: {
         if (!ch) throw new Error(`频道插件未就绪：${action.channel}`)
         if (typeof ch.sendCard !== 'function') throw new Error('频道插件不支持发卡')
         const sent = await ch.sendCard(
-          { chatId: action.chatId, replyTo: action.replyTo, card: action.card, pin: action.pin === true },
+          {
+            chatId: action.chatId,
+            replyTo: action.replyTo,
+            inThread: action.inThread,
+            card: action.card,
+            pin: action.pin === true,
+          },
           key,
         )
         if (sent.messageId) store.mapMessage(sent.messageId, action.sessionId ?? '', action.chatId)
@@ -1935,14 +1962,23 @@ export class Pipeline {
     let fired = 0
     for (const s of store.listSessions('active')) {
       if (!s.sessionId) continue
-      const facts = store.sessionFacts(s.id)
-      if (!facts) continue
-      const stopAt = facts.lastStopAt ? Date.parse(facts.lastStopAt) : undefined
-      const activeAt = Date.parse(facts.lastActiveAt)
-      // 判定「还在跑」：最近有投递、且那次投递晚于上一轮结束
-      const busy = stopAt === undefined ? now - activeAt < 60_000 : activeAt > stopAt
-      const idleSeconds = stopAt === undefined ? undefined : (now - stopAt) / 1000
-      const busySeconds = busy ? (now - activeAt) / 1000 : undefined
+      // 事实优先取转录：报错那一轮 Stop 钩子常常不来，靠库里的 last_text 只能拿到上一轮的话，
+      // 「正文以 API Error 开头」就永远不成立（2026-11-30 实测踩到）。读不到转录才退回库里的记录。
+      let facts: TurnFacts | null = turnFacts({ executor: s.executor, sessionId: s.sessionId }, now)
+      if (!facts) {
+        const stored = store.sessionFacts(s.id)
+        if (!stored) continue
+        const stopAt = stored.lastStopAt ? Date.parse(stored.lastStopAt) : undefined
+        const activeAt = Date.parse(stored.lastActiveAt)
+        // 判定「还在跑」：最近有投递、且那次投递晚于上一轮结束
+        const busy = stopAt === undefined ? now - activeAt < 60_000 : activeAt > stopAt
+        facts = {
+          text: stored.lastText ?? '',
+          busy,
+          idleSeconds: stopAt === undefined ? undefined : (now - stopAt) / 1000,
+          busySeconds: busy ? (now - activeAt) / 1000 : undefined,
+        }
+      }
 
       const hit = decideAutoReply(
         cfg.policies.map((p) => ({
@@ -1955,7 +1991,7 @@ export class Pipeline {
             match: Array.isArray(t.match) ? t.match : t.match ? [{ mode: 'contains' as const, text: t.match }] : [],
           })),
         })),
-        { text: facts.lastText, busy, idleSeconds, busySeconds },
+        facts,
       )
       if (!hit) continue
       if (!store.canAutoReply(s.id, cfg.cooldownSeconds * 1000)) continue
@@ -1964,7 +2000,9 @@ export class Pipeline {
         {
           kind: 'post_message',
           sessionId: s.id,
-          text: `${AUTO_REPLY_ENVELOPE}（这条是按你的策略自动发的，不是你现在打的）\n\n${hit.reply}`,
+          // 只发策略里那句原话：不加任何前缀/说明（2026-11-30 负责人要求，模型不该看到包装）
+          text: hit.reply,
+          raw: true,
         },
         dedupeKey(`${s.id}-${Math.floor(now / 1000)}`, 'auto-reply'),
       )
@@ -2309,9 +2347,14 @@ export class Pipeline {
       ],
     }
     const signature = cardSignature(card)
+    const prevSignature = currentCardSignature(store, s.id)
+    if (prevSignature === signature) {
+      log('debug', `dsh 状态卡没变，跳过：${s.id}`)
+      return 0
+    }
     outbox.enqueue(
       { kind: 'card_upsert', sessionId: s.id, card, signature },
-      dedupeKey(`${s.id}-${signature}`, 'card-facts'),
+      dedupeKey(cardEnqueueKey(s.id, prevSignature, signature), 'card-facts'),
     )
     log('debug', `dsh 状态卡：${s.id} → ${running ? '在跑' : '空闲'}`)
     return 1
@@ -2415,14 +2458,15 @@ export class Pipeline {
             running: false, // 这一轮已经收尾，别画成「在跑」
             contextWindow: config.contextWindow,
           })
+          const finalSignature = cardSignature(finalCard)
           outbox.enqueue(
             {
               kind: 'card_upsert',
               sessionId: s.id,
               card: finalCard,
-              signature: cardSignature(finalCard),
+              signature: finalSignature,
             },
-            dedupeKey(`${s.id}-${cardSignature(finalCard)}`, 'card-final'),
+            dedupeKey(cardEnqueueKey(s.id, currentCardSignature(store, s.id), finalSignature), 'card-final'),
           )
           log('warn', `钩子没到，补发这一轮的回复：${s.id}（${openTurn.userId.slice(0, 8)}）`)
           this.#cardDrawnAt.set(s.id, Date.now())
@@ -2466,7 +2510,10 @@ export class Pipeline {
         }
     outbox.enqueue(
       { kind: 'card_upsert', sessionId: s.id, card, signature: cardSignature(card) },
-      dedupeKey(`${s.id}-${cardSignature(card)}`, 'card-progress'),
+      dedupeKey(
+        cardEnqueueKey(s.id, currentCardSignature(store, s.id), cardSignature(card)),
+        'card-progress',
+      ),
     )
     this.#cardDrawnAt.set(s.id, Date.now())
     return 1

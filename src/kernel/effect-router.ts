@@ -26,12 +26,18 @@ export function createEffectRouter(deps: {
     currentEventId = e.eventId
     if (e.name === 'notify.reply') {
       const p = e.payload as {
-        target: { channel: string; chatId: string; messageId?: string }
+        target: { channel: string; chatId: string; messageId?: string; inThread?: boolean }
         text: string
       }
       if (p.target.channel !== 'feishu') throw new Error(`notify.reply 目前只支持飞书：${p.target.channel}`)
       return enqueue(
-        { kind: 'reply_only', text: p.text, chatId: p.target.chatId, replyTo: p.target.messageId },
+        {
+          kind: 'reply_only',
+          text: p.text,
+          chatId: p.target.chatId,
+          replyTo: p.target.messageId,
+          ...(p.target.inThread === false ? { inThread: false } : {}),
+        },
         e.opKey,
         e.name,
       )
@@ -156,6 +162,7 @@ export function createEffectRouter(deps: {
         chatId: string
         channel?: string
         replyTo?: string
+        inThread?: boolean
         card: unknown
         sessionId?: string
       }
@@ -165,6 +172,7 @@ export function createEffectRouter(deps: {
           chatId: p.chatId,
           channel: p.channel,
           replyTo: p.replyTo,
+          ...(p.inThread === false ? { inThread: false } : {}),
           card: p.card,
           sessionId: p.sessionId,
           pin: (p as { pin?: boolean }).pin === true,

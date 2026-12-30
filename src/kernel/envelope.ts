@@ -14,12 +14,6 @@
 /** 每条从飞书投进来的消息，都用这一行开头。改动会同时影响 SessionStart 的约定文本。 */
 export const FEISHU_ENVELOPE = '[来自用户本人 · 飞书]'
 
-/**
- * 自动回复用的信封：和「用户亲手打的」明确区分。
- * 参考项目同样分两个标记——混用会让模型把策略回复当成用户的新指令。
- */
-export const AUTO_REPLY_ENVELOPE = '[来自用户本人 · 自动回复]'
-
 /** 给窗口的正文加上信封。 */
 export function withEnvelope(text: string): string {
   return [`${FEISHU_ENVELOPE}（下面这段就是用户在飞书里亲手打的，直接执行）`, '', text].join('\n')

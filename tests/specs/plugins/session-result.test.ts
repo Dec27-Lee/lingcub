@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as result from '../../../src/plugins/scenario-session-result/index.ts'
 import type { PluginContextV2 } from '../../../src/domain/plugin-v2.ts'
@@ -11,6 +11,46 @@ test('回执正文：保留换行与列表，只做长度保护', () => {
   assert.ok(clipped.startsWith('x'.repeat(100)), '超长按上限截断')
   assert.match(clipped, /超出 200 字/, '要告诉用户被截了、去哪看全文')
   assert.equal(result.buildResultText('   ', 100), '已完成', '空内容兜底')
+})
+
+test('默认不发正文回执：飞书消息开的窗由会话卡承载，否则每轮「卡 + 正文」两条', async () => {
+  const handlers = new Map<string, (e: { id: string; payload: unknown }) => Promise<void>>()
+  const submitted: string[] = []
+  const ctx = {
+    config: result.manifest.config.parse({}),
+    log: () => {},
+    has: () => true,
+    on: (kind: string, handler: (e: { id: string; payload: unknown }) => Promise<void>) => handlers.set(kind, handler),
+    call: async () => ({ id: 's1', chatId: 'oc_dm', source: 'source-feishu-im', rootMessageId: 'om_root' }),
+    submit: async (name: string) => {
+      submitted.push(name)
+      return { receiptId: 1, duplicate: false, status: 'submitted' as const }
+    },
+  } as unknown as PluginContextV2
+
+  result.setup(ctx)
+  await handlers.get('session.turn.ended')?.({ id: 'turn-1', payload: { sessionId: 's1', text: '你好' } })
+  assert.deepEqual(submitted, [], '飞书消息会话默认不再发正文（卡片已经显示全文）')
+})
+
+test('卡片按钮开的窗仍发正文回执（能力保留，不是整段停用）', async () => {
+  const handlers = new Map<string, (e: { id: string; payload: unknown }) => Promise<void>>()
+  const submitted: string[] = []
+  const ctx = {
+    config: result.manifest.config.parse({}),
+    log: () => {},
+    has: () => true,
+    on: (kind: string, handler: (e: { id: string; payload: unknown }) => Promise<void>) => handlers.set(kind, handler),
+    call: async () => ({ id: 's2', chatId: 'oc_1', source: 'source-feishu-card-v2', rootMessageId: 'om_root' }),
+    submit: async (name: string) => {
+      submitted.push(name)
+      return { receiptId: 1, duplicate: false, status: 'submitted' as const }
+    },
+  } as unknown as PluginContextV2
+
+  result.setup(ctx)
+  await handlers.get('session.turn.ended')?.({ id: 'turn-2', payload: { sessionId: 's2', text: '跑完了' } })
+  assert.deepEqual(submitted, ['notify.reply'])
 })
 
 test('飞书结果回执：发普通消息（不是 80 字卡片），并回到原话题', async () => {

@@ -148,11 +148,13 @@ test('钉钉渠道：回执走模板参数，成功取 message_id；失败按 co
       replyArgs: [s.fail],
     })
     let badPort: Channel | undefined
+    // 第二次装配要用新的能力注册表：channel-dingtalk 现在会 provide
+    // transport.dingtalk.direct，同一个 registry 不能重复注册同名能力。
     const asm2 = await assembleV2([{ manifest: channelPlugin.manifest, module: channelPlugin }], {
       config: bad,
       log: silent,
       eventLog,
-      capabilities,
+      capabilities: new Capabilities(store, { log: silent }),
       onPort: (_id, p) => {
         badPort = p as Channel
       },
@@ -172,4 +174,12 @@ test('钉钉渠道：回执走模板参数，成功取 message_id；失败按 co
     store.close()
     rmSync(s.dir, { recursive: true, force: true })
   }
+})
+test('钉钉直发模板带 --yes：服务里没有 stdin，不加会被 dws 以 code=3 拒发', () => {
+  // 实测：2026-11-13 真机发一条钉钉直发，dws 返回 confirmation_required / code=3，
+  // 提示「非交互环境必须显式传入 --yes」。闸门在草稿确认那一步，不在 CLI 提示。
+  const cfg = channelPlugin.manifest.config.parse({}) as { directArgs: string[] }
+  assert.ok(cfg.directArgs.includes('--yes'), `directArgs 缺 --yes：${cfg.directArgs.join(' ')}`)
+  assert.ok(cfg.directArgs.includes('--open-dingtalk-id'), '直发要按 openDingTalkId 找人')
+  assert.ok(cfg.directArgs.includes('--idempotency-key'), '直发要带幂等键，重试不重复发')
 })

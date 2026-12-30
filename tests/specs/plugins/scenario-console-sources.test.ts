@@ -122,7 +122,7 @@ function assertNoOutboxRow(store: ReturnType<typeof openStore>): void {
 }
 
 test('来源白名单：钉钉群的普通消息不进开窗向导，一张卡都不发', async () => {
-  const s = await setup({ console: { openOnMessage: true } })
+  const s = await setup({ console: { openOnMessage: true, openOn: 'any' } })
   try {
     s.eventLog.appendMessage(dingtalkEvent('把订单分页改掉'))
     await s.eventLog.tick()
@@ -192,7 +192,7 @@ test('来源白名单：钉钉来的 #new 不关窗口、不回话', async () =>
 })
 
 test('飞书来源照旧：普通消息先发「选执行器」卡', async () => {
-  const s = await setup({ console: { openOnMessage: true } })
+  const s = await setup({ console: { openOnMessage: true, openOn: 'any' } })
   try {
     s.eventLog.appendMessage(feishuEvent('把订单分页改掉'))
     await s.eventLog.tick()
@@ -212,7 +212,7 @@ test('白名单默认只认飞书来源，且是按 source id 判断（可配置
   assert.deepEqual(defaults.sources, ['source-feishu-im', 'source-feishu-card', 'source-feishu-card-v2'])
 
   // 显式把白名单改成钉钉：钉钉消息才被处理，飞书反而被跳过 —— 证明判断走的是配置
-  const s = await setup({ console: { openOnMessage: true, sources: ['source-dingtalk-group'] } })
+  const s = await setup({ console: { openOnMessage: true, openOn: 'any', sources: ['source-dingtalk-group'] } })
   try {
     s.eventLog.appendMessage(dingtalkEvent('把订单分页改掉'))
     s.eventLog.appendMessage(feishuEvent('把订单分页改掉'))

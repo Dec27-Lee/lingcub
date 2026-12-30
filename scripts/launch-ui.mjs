@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { findRunningUi, readUiInfo } from '../src/desktop/registry.ts'
+import { openPanelWindow } from '../src/desktop/open-window.ts'
 
 const MARK = '"@yue/lingcub"'
 
@@ -32,6 +33,8 @@ async function main() {
   const root = findRoot(dirname(resolve(process.argv[1] ?? '.')))
   const running = findRunningUi(root)
   if (running) {
+    // 复用已有面板，但窗口还是要开：点快捷方式的人要的是「看见界面」，不是「拿到一串 URL」
+    await openPanelWindow(running.url, root)
     process.stderr.write(`面板已在运行：${running.url}\n`)
     console.log(running.url)
     return
@@ -58,6 +61,8 @@ async function main() {
       () => false,
     )
     if (ok) {
+      // 必须 await：本脚本开完窗就退出，fire-and-forget 的 spawn 会被进程退出掐掉
+      await openPanelWindow(info.url, root)
       process.stderr.write(`面板已启动：${info.url}\n`)
       console.log(info.url)
       return

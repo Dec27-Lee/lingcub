@@ -7,13 +7,19 @@
  * 所以新加一个配置项不用改这个文件，只是名字会显示成路径本身。
  */
 
-export type FieldKind = 'bool' | 'number' | 'text' | 'select' | 'json' | 'readonly'
+export type FieldKind = 'bool' | 'number' | 'text' | 'select' | 'json' | 'policies' | 'readonly'
 
 export interface ConfigField {
   path: string
   label: string
   kind: FieldKind
   group: string
+  /**
+   * 归属：插件 id（如 `scenario-analysis`）或 `'core'`（不属于任何插件）。
+   * 这里只声明字段，值由 `desktop/plugin-config.ts` 的 `configOwnerViews` 按配置段算出——
+   * describeConfig 不认插件，保持「纯字段描述」。
+   */
+  owner?: string
   options?: string[]
   /** 单位或取值范围，给输入框后面挂着 */
   hint?: string
@@ -62,14 +68,28 @@ const LABELS: Record<string, Label> = {
   'sessions.choiceTtlMs': { label: '待选列表有效期', kind: 'number', hint: '毫秒' },
   'sessions.replyCooldownMs': { label: '回执冷却', kind: 'number', hint: '毫秒' },
   'sessions.cardRefreshMs': { label: '状态卡刷新间隔', kind: 'number', hint: '毫秒' },
+  'sessions.adoptLocalWindows': { label: '自动接入本机窗口', kind: 'bool', note: '你自己在本机开的 claude 窗口也接进飞书' },
+  'sessions.adoptIntervalSeconds': { label: '扫描本机窗口间隔', kind: 'number', hint: '秒' },
+  'sessions.adoptPerRun': { label: '每轮最多接入几个窗口', kind: 'number', hint: '个' },
+  'sessions.adoptNewMinutes': { label: '只接入这么新的窗口', kind: 'number', hint: '分钟' },
+  'sessions.closeGraceMinutes': { label: '判关窗前的保护期', kind: 'number', hint: '分钟' },
+  'sessions.pickMax': { label: '工作区候选上限', kind: 'number', hint: '个' },
+  'sessions.resumeMax': { label: '恢复会话候选上限', kind: 'number', hint: '个' },
+  'sessions.staleMinutes': { label: '多久算陈旧（预留）', kind: 'number', hint: '分钟' },
+
+  'bus.auditTtlDays': { label: '审计记录保留天数', kind: 'number', hint: '天' },
+  'bus.backoffBaseMs': { label: '重试退避基数', kind: 'number', hint: '毫秒' },
+  'bus.backoffCapMs': { label: '重试退避上限', kind: 'number', hint: '毫秒' },
+  'bus.handlerTimeoutMs': { label: '事件处理超时', kind: 'number', hint: '毫秒' },
+  'bus.maxAttempts': { label: '事件最多尝试次数', kind: 'number', hint: '次' },
 
   'auto_reply.enabled': { label: '启用自动回复', kind: 'bool' },
   'auto_reply.pollSeconds': { label: '自动回复巡检间隔', kind: 'number', hint: '秒' },
   'auto_reply.cooldownSeconds': { label: '同一窗口自动回复冷却', kind: 'number', hint: '秒' },
   'auto_reply.policies': {
     label: '自动回复策略',
-    kind: 'json',
-    note: '一条策略 = 一句回复 + 一组触发条件；见 config/lingcub.yaml 里的例子',
+    kind: 'policies',
+    note: '一条策略 = 一句回复 + 一组触发条件；从上往下，先命中的那条生效',
   },
 
   'channels.feishu.defaultChatId': { label: '飞书默认群 chatId', hint: 'oc_ 开头' },

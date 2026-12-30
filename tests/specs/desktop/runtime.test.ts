@@ -54,6 +54,8 @@ test('常驻主循环：没有来源也能跑起来，收到停止信号后优�
   assert.ok(existsSync(join(root, 'data/lingcub.db')), '应建好数据库')
   const log = readFileSync(join(root, 'data/lingcub.log'), 'utf8')
   assert.match(log, /启动：mode=observe/)
+  // 自动回复的开关状态要在启动日志里看得见（这个临时工作区把所有 enabled 都改成了 false）
+  assert.match(log, /自动回复：关（config\/lingcub\.yaml 的 auto_reply\.enabled）/)
   assert.match(log, /没有启用任何来源/)
   assert.match(log, /已退出/)
 })
@@ -116,6 +118,97 @@ test('桌面面板：写配置只落覆盖层，基线 YAML 不动', { timeout: 
       body: JSON.stringify({ values: { mode: 'whatever' } }),
     })
     assert.equal(invalid.status, 400)
+  } finally {
+    await ui.close()
+  }
+})
+
+test('桌面面板：自动回复策略按结构化草稿落盘，空匹配行被丢掉', { timeout: 20_000 }, async () => {
+  const root = tempRoot()
+  const ui = await startUi({ root, port: 0, idleExitMs: 0 })
+  const token = new URL(ui.url).searchParams.get('t')
+  const post = (values: Record<string, unknown>) =>
+    fetch(`http://127.0.0.1:${ui.port}/api/config?t=${token}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values }),
+    })
+  try {
+    const ok = await post({
+      'auto_reply.enabled': true,
+      'auto_reply.policies': [
+        {
+          reply: '  继续把剩下的改完  ',
+          enabled: true,
+          triggers: [
+            {
+              when: 'stopped',
+              afterSeconds: 900,
+              match: [
+                { mode: 'prefix', text: 'API Error:' },
+                { mode: 'contains', text: '   ' },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    assert.equal(ok.status, 200)
+    const saved = JSON.parse(readFileSync(join(root, 'data/local.json'), 'utf8')) as {
+      auto_reply: {
+        enabled: boolean
+        policies: { reply: string; triggers: { afterSeconds?: number; match?: { mode: string; text: string }[] }[] }[]
+      }
+    }
+    assert.equal(saved.auto_reply.enabled, true)
+    assert.equal(saved.auto_reply.policies[0]!.reply, '继续把剩下的改完', '回复内容要去掉两端空白')
+    assert.deepEqual(
+      saved.auto_reply.policies[0]!.triggers[0]!.match,
+      [{ mode: 'prefix', text: 'API Error:' }],
+      '空匹配行不能落盘（prefix 空串会匹配一切）',
+    )
+
+    // 写错的策略：不落盘，把原因报给页面
+    const bad = await post({
+      'auto_reply.policies': [
+        { reply: 'x', triggers: [{ when: 'busy', busySeconds: 60, match: [{ mode: 'contains', text: '啊' }] }] },
+      ],
+    })
+    assert.equal(bad.status, 400)
+    assert.match(((await bad.json()) as { error: string }).error, /不能按内容匹配/)
+  } finally {
+    await ui.close()
+  }
+})
+
+test('桌面面板：样式与主题脚本按令牌提供，白名单之外不认', async () => {
+  const ui = await startUi({ root: ROOT, port: 0, idleExitMs: 0 })
+  const token = new URL(ui.url).searchParams.get('t')
+  try {
+    const css = await fetch(`http://127.0.0.1:${ui.port}/ui/tokens.css?t=${token}`)
+    assert.equal(css.status, 200)
+    assert.match(css.headers.get('content-type') ?? '', /text\/css/)
+    assert.match(await css.text(), /--dsw-alias-bg-base/, 'token 文件要真的带 DSH 语义变量')
+
+    const js = await fetch(`http://127.0.0.1:${ui.port}/ui/theme.js?t=${token}`)
+    assert.equal(js.status, 200)
+    assert.match(await js.text(), /LingcubTheme/)
+
+    // 样式与图标免令牌：插件 iframe 带不上宿主令牌，它要加载同一套 token 才不会各写一份。
+    // 安全边界靠白名单（下面那条）与「接口一律要令牌」，不靠把静态资源也锁上。
+    const noToken = await fetch(`http://127.0.0.1:${ui.port}/ui/tokens.css`)
+    assert.equal(noToken.status, 200, '样式免令牌：插件 iframe 要加载同一套 token')
+
+    const apiNoToken = await fetch(`http://127.0.0.1:${ui.port}/api/state`)
+    assert.equal(apiNoToken.status, 403, '接口仍然必须带令牌')
+
+    const other = await fetch(`http://127.0.0.1:${ui.port}/ui/secret.css?t=${token}`)
+    assert.equal(other.status, 404, '白名单之外的路径不认')
+
+    // 首页要带上插件配置菜单与字段归属
+    const page = await (await fetch(ui.url)).text()
+    assert.ok(page.includes('__OWNERS__') === false, '占位符必须被替换掉')
+    assert.ok(page.includes('"owner":"core"'), '字段要带 owner')
   } finally {
     await ui.close()
   }
@@ -212,9 +305,3 @@ test('场景控制权：runtime 装配前按 control.* 过滤 console', async ()
   assert.equal(on.v2Plugins.includes('scenario-console'), true)
   on.store.close()
 })
-
-
-
-
-
-

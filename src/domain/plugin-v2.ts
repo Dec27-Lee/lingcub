@@ -69,6 +69,15 @@ export interface PluginContextV2 {
   ): void
   on(kind: string, handler: EventHandler): void
   /**
+   * 把长活放到后台跑，handler 立刻返回。
+   *
+   * 事件总线对每个 handler 有 5 秒硬超时（`config.bus.handlerTimeoutMs`）：超时后重投，
+   * 重投还超时就进死信——一次点击可能开出五个窗口，一条消息可能烧五次模型调用
+   * （2026-11-18 实测：`scenario-distribution` 17 次、`scenario-dev-dispatch` 8 次超时死信）。
+   * 凡是 handler 里要调模型、发消息、起进程的，一律经它。
+   */
+  background(label: string, fn: () => Promise<void> | void): void
+  /**
    * 追加领域事件。id 缺省时按 (插件, kind, dedupeKey|payload) 内容派生：
    * 同一条平台消息重复投递得到同一个 id，内置幂等。
    */

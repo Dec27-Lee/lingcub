@@ -50,6 +50,32 @@ export function setup(ctx: PluginContext<typeof manifest>) {
 `ctx.bus` / `ctx.outbox` / `ctx.store` 目前**没有实现**——还没有插件需要它们，
 先不加用不到的抽象；真要加，先改本文件说明理由。
 
+## 事件 handler 的 5 秒闸
+
+投递层对每个 handler 有硬超时（`config.bus.handlerTimeoutMs`，默认 5000ms）：超时就重投，
+重投仍超时进死信。**handler 里不许等长活**——调模型、发消息、起进程、读飞书文档都算长活。
+
+```ts
+ctx.on('some.event', (e) => {
+  ctx.background(`一句话说明 ${e.id}`, () => handle(e))
+})
+```
+
+`ctx.background` 立刻返回，长活在后台跑完；失败只记一条 error 日志，**不重投**。
+
+同一条坑已经踩过四次，每次都只修了撞到的那一个插件：
+
+| 插件 | 长活 | 后果 |
+|---|---|---|
+| `scenario-analysis` | `ai.summarize` 22s | 改后台跑（最早，正确） |
+| `executor-claude-v2` / `executor-dsh-v2` | 起终端/后台会话 | 不改后台，一次点击开出五个窗口 |
+| `scenario-distribution` | `ai.route` 50s | 不改后台，一条消息烧 3 次模型、延迟 7 分钟（2026-11-18） |
+| `scenario-dev-dispatch` | 派工开会话 | 不改后台，8 次超时死信 |
+
+判据：handler 里出现 `await ctx.call('ai.*' | 'query.run' | 'media.resolve' | 'state.doc.snapshot')`
+或 `await ctx.submit(...)` 之后的等待，就必须挪进 `ctx.background`。
+`ctx.submit` 本身只写发件箱、不等待投递，是快操作。
+
 ## 配置从哪来
 
 配置段与插件一一对应：`sources.<名>.plugin`、`channels.<名>.plugin`、`classifiers.<名>.plugin`、

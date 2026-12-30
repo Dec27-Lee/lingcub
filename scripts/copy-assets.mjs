@@ -32,10 +32,19 @@ for (const file of walk(SRC)) {
 }
 if (copied) console.log(`插件资产：复制 ${copied} 个文件到 dist/plugins`)
 
-for (const name of ['app-page.html']) {
+const DESKTOP_PAGES = ['app-page.html', 'trace-page.html']
+for (const name of DESKTOP_PAGES) {
   const src = resolve(DESKTOP_SRC, name)
   const target = resolve(DESKTOP_OUT, name)
   mkdirSync(dirname(target), { recursive: true })
   cpSync(src, target)
 }
-console.log('桌面资产：复制 1 个文件到 dist/desktop')
+// 桌面壳的样式库与主题脚本（src/desktop/ui/*）：页面靠 <link>/<script> 引用，必须一起进 dist
+let uiCopied = 0
+for (const file of walk(resolve(DESKTOP_SRC, 'ui'))) {
+  const target = resolve(DESKTOP_OUT, 'ui', relative(resolve(DESKTOP_SRC, 'ui'), file))
+  mkdirSync(dirname(target), { recursive: true })
+  cpSync(file, target)
+  uiCopied++
+}
+console.log(`桌面资产：复制 ${DESKTOP_PAGES.length + uiCopied} 个文件到 dist/desktop`)

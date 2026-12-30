@@ -77,6 +77,11 @@ channels:
     binary: lark-cli
     # 新话题的状态卡自动置顶（失败只告警，不影响发卡）
     pinCards: true
+    # token 保活：每 12 小时跑一次真实只读调用（im +chat-list），让 CLI 用 refresh 换新 access token。
+    # 实测：access token 只有 2 小时，过期后下一次调用会自动刷新并把 refresh 有效期顺延（11-20）。
+    keepalive:
+      enabled: true
+      everyHours: 12
 
 classifiers:
   llm:
@@ -101,26 +106,31 @@ executor_policies:
     allowRoots: ['E:\Develop_E']
     binary: dsh
 
-# 自动回复：窗口停下或跑太久时替你说一句（参考项目 auto-reply 插件的判据）
-# 默认关着——没人希望机器人在你没配的情况下自己开口。
+# 自动回复：窗口停下或跑太久时替你说一句（判据与参考项目 auto-reply 插件一致）
+# 这份默认值 = 参考项目**现在生效的那份**（plugin.json 默认 + config.json 的 cooldownSeconds: 30）。
+# 改这里之前先看参考项目有没有变，两边不一致会让人「换个窗口行为就不一样」。
 auto_reply:
-  enabled: false
+  enabled: true
   pollSeconds: 5
-  cooldownSeconds: 60      # 同一窗口这个间隔内最多自动回一次，与命中哪条策略无关
-  policies: []
-  # 例子（抄进 policies 即可）：
-  # - reply: '要不要我接着把剩下的改完？'
-  #   enabled: true
-  #   triggers:
-  #     - when: stopped            # 这一轮结束了
-  #       afterSeconds: 900        # 安静 15 分钟才判
-  #     - when: stopped
-  #       match:
-  #         - { mode: contains, text: 'API Error' }
-  # - reply: '还在跑，别急'
-  #   triggers:
-  #     - when: busy
-  #       busySeconds: 1800
+  cooldownSeconds: 30      # 同一窗口这个间隔内最多自动回一次，与命中哪条策略无关
+  policies:
+    # 这一轮结束、正文或窗口标题里出现 API Error / reasoning unavailable → 让它接着把活干完
+    # 用 contains 不用 prefix：报错可能只落在标题（「API Error 响应中断」），也可能在正文中间（`● API Error: …`）
+    - reply: '会话刚才卡住了，继续完成任务'
+      enabled: true
+      triggers:
+        - when: stopped
+          match:
+            - { mode: contains, text: 'API Error' }
+            - { mode: contains, text: 'reasoning unavailable' }
+    # 安静 15 分钟、或跑超 30 分钟 → 问一句要不要接着做（默认关：多窗口会吵）
+    - reply: '继续刚才那件事'
+      enabled: false
+      triggers:
+        - when: stopped
+          afterSeconds: 900
+        - when: busy
+          busySeconds: 1800
 
 # 过期数据清理：启动一次，之后每小时一次
 cleanup:
@@ -154,6 +164,11 @@ limits:
 
 # v2 插件（清单 v2）。先关着：确认钉钉渠道与派工场景后再打开，避免和旧 source 重复消费。
 plugins:
+  # 只读查询：把飞书/钉钉的读命令做成白名单工具，供 consult 两段式检索用。
+  # tools 不写＝用 manifest 里的默认 14 条；写了就是整表替换。
+  query:
+    plugin: capability-query
+    enabled: true
   # 媒体归一：把平台 mediaId 解成可分发图片，分发消费者不再直接调 dws/lark-cli
   media:
     plugin: capability-media
@@ -165,7 +180,10 @@ plugins:
     binary: claude
     args: ['-p', '--output-format', 'text']
     prompt: prompts/summarize.md
-    timeoutMs: 90000
+    # 这是所有 ai.* 能力的**超时上限**：调用方传更大的值也会被截到这里。
+    # claude 单次实测 24–90s（写长答复最容易撞），90s 会频繁把 answer 段打断
+    # （2026-11-18 实测一条咨询答复在 91.7s 超时）。放到 180s 留余量。
+    timeoutMs: 180000
     maxChars: 80
   # 独立飞书自定义机器人 webhook；拿到群里的 webhook 后填 url/secret 并启用
   feishu-webhook:
@@ -214,6 +232,14 @@ scenarios:
             - source-dingtalk-group
             - source-dingtalk-sent
         targets: [feishu-card]
+    # 意图判定：规则表优先（config/intents.yaml），没命中再交给模型一次。
+    # 只对飞书来源判——钉钉那边是「数据源 → 转发群 + 总结」，不该为每条消息再付一次模型调用。
+    intents:
+      enabled: true
+      path: config/intents.yaml
+      sources: [source-feishu-im]
+      fallback: model
+      minConfidence: 0.55
       # 需要自动派工时再打开（会真的开执行器会话）：
       # - id: dingtalk-urgent-dispatch
       #   when: { sources: [source-dingtalk], urgency: [high] }
@@ -236,13 +262,24 @@ scenarios:
     chatId: ''
     channel: channel-feishu-webhook
     includeOutgoing: true
+  # 咨询出口：路由层判出 consult 时，取上下文 + 两段式只读检索，再回私聊。
+  consult:
+    plugin: scenario-consult
+    enabled: true
+    channel: feishu
+    maxQueries: 3
+    maxChars: 1500
+    # 单段模型调用的超时；超过 capability-ai.timeoutMs 会被截断（上限在那边）。
+    timeoutMs: 150000
+    queueLimit: 3
   session-ready:
     plugin: scenario-session-ready
     enabled: true
   session-result:
     plugin: scenario-session-result
     enabled: true
-    sources: [source-feishu-im, source-feishu-card-v2]
+    # 飞书消息开的窗已经有会话状态卡承载正文，再发正文就是每轮两条重复（2026-11-18 实测）。
+    sources: [source-feishu-card-v2]
     maxChars: 80
   # 重点私聊：多窗口时不逐条转播，只把「等你决策 / 开窗失败 / （可选）跑完」发到私聊。
   # dmChatId 填 p2p 会话 id（oc_…），空则整段不生效。
@@ -255,6 +292,17 @@ scenarios:
     notifyOnTurnEnd: false
     notifyOnOpenFailed: true
     dedupeMinutes: 10
+  # 代发出口：路由层判出 relay 时，找人 → 草稿 → 你说「发」才真发。
+  relay:
+    plugin: scenario-relay
+    enabled: true
+    dingtalkSearchTool: dingtalk.person-search
+    feishuSearchTool: feishu.contact-search
+    ttlMinutes: 30
+    # 用户没说发钉钉还是飞书时走哪个；草稿里会写明，且必须回「发」才真发
+    defaultChannel: dingtalk
+    maxBodyChars: 2000
+    maxCandidates: 8
   # 文档出口：默认关闭；需要时填 doc/heading 并把 doc 放进 distribution targets
   doc-output:
     plugin: scenario-doc-output

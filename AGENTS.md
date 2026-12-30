@@ -78,6 +78,9 @@
 - **变异反证只对纯函数与纯内存路径做**。有真实副作用的脚本（切换、装钩子、自启、发消息）
   只能做「预演输出」级测试；否则一次把开关改成恒真的变异就会真的动生产（2026-11-03 踩过）。
 - 任何会动生产状态的脚本都必须有第二道闸（`--apply` 之外再加显式确认变量）。
+- **改中文文本文件用 `edit` / `apply_patch`，不要用 PowerShell 的 `Get-Content | Set-Content`**：
+  Windows PowerShell 按 GBK 解码 UTF-8，写回就是不可逆乱码（2026-11-18 毁过 `docs/tasks/INDEX.md`，
+  靠 git 恢复后重放未提交行）。非要用脚本就走 node（`fs` 默认 UTF-8）。
 
 改完跑 `pnpm build && pnpm test`。测试用 `node --test`，不引入测试框架。
 测试目录与规范见 [`tests/README.md`](tests/README.md)：新增用例必须登记 `tests/scenarios/<域>/suite.yaml`，

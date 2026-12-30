@@ -1,0 +1,38 @@
+# 意图规则表：命中即定意图，不调模型；未命中才交给模型兜底。
+# 谓词之间是 AND；首个命中即停；未知键、非法正则、重复 id 在加载期报错。
+# 意图四桶：create-window（建窗）/ consult（咨询）/ relay（代发）/ none（无动作）。
+# 注意：已绑定话题里的消息不经过这里——那些消息直投窗口。
+
+rules:
+  - id: dm-create-window
+    when:
+      channelKinds: [dm]
+      textMatches: '(新建窗口|新开窗口|开个窗口|开一个窗口|起个窗口|新会话|帮我开|开一个)'
+    then: { intent: create-window, confidence: 0.9, note: 私聊里的明确建窗指令 }
+
+  - id: group-create-window
+    when:
+      channelKinds: [group]
+      textMatches: '^#?(新窗|新建窗口|新开窗口|开个窗口|开一个窗口)$'
+    then: { intent: create-window, confidence: 0.9, note: 群里整条只有一句建窗指令 }
+
+  # 话题群里「发一条新话题」就是开个窗口干活：不用记命令，也不必问模型。
+  # 话题内的回复带 rootId，不命中这条——避免窗口在答、机器人又另开一条链路。
+  - id: group-topic-create-window
+    when:
+      channelKinds: [group]
+      threadRoot: true
+    then: { intent: create-window, confidence: 0.85, note: 话题群里新开的话题 }
+
+
+  # 代发放在咨询前面：带「发给/转达」的是明确动作，不该被「进展/查一下」这类疑问词抢走。
+  - id: dm-relay
+    when:
+      channelKinds: [dm]
+      textMatches: '(发给|转给|转达|转发给|告诉他|告诉她|跟他说|跟她说|让他知道|让她知道)'
+    then: { intent: relay, confidence: 0.85, note: 私聊里的代发指令 }
+  - id: dm-consult
+    when:
+      channelKinds: [dm]
+      textMatches: '(总结|汇总|查一下|查下|搜一下|搜下|谁说过|进展|进度|怎么样了|什么情况|解释)'
+    then: { intent: consult, confidence: 0.8, note: 私聊里的取数/总结类提问 }

@@ -58,13 +58,41 @@ function appendAction(s: { eventLog: { append: (e: unknown) => unknown } }, valu
   })
 }
 
-async function setup(opts: { executorPolicies?: Record<string, unknown>; executors?: [string, unknown][] } = {}) {
+function appendDecided(s: { eventLog: EventLog }, ev: Event, intent: string): void {
+  s.eventLog.append({
+    id: `decided-${ev.id}`,
+    kind: 'distribution.decided',
+    source: 'scenario-distribution',
+    subject: ev.channel.id,
+    payload: {
+      event: ev,
+      analysis: { eventId: ev.id, summary: '摘要', status: 'ok', contextCount: 0 },
+      decision: { targets: [] },
+      route: { intent, confidence: 0.9, source: 'rule' },
+    },
+  })
+}
+
+async function setup(
+  opts: {
+    executorPolicies?: Record<string, unknown>
+    executors?: [string, unknown][]
+    openOn?: 'intent' | 'any'
+  } = {},
+) {
   const store = openStore(':memory:')
   const config: Config = ConfigSchema.parse({
     store: { path: ':memory:' },
     mode: 'auto',
     channels: { feishu: { plugin: 'channel-feishu', defaultChatId: 'oc_ctrl' } },
-    scenarios: { console: { plugin: 'scenario-console', enabled: true, openOnMessage: true } },
+    scenarios: {
+      console: {
+        plugin: 'scenario-console',
+        enabled: true,
+        openOnMessage: true,
+        openOn: opts.openOn ?? 'any',
+      },
+    },
     ...(opts.executorPolicies ? { executor_policies: opts.executorPolicies } : {}),
   })
   const cards: SentCard[] = []
@@ -113,8 +141,8 @@ async function setup(opts: { executorPolicies?: Record<string, unknown>; executo
   return { store, eventLog, outbox, cards, texts, asm }
 }
 
-test('开窗向导：未绑定的普通消息先问执行器', async () => {
-  const s = await setup()
+test('开窗向导（回滚开关 openOn=any）：未绑定的普通消息直接问执行器', async () => {
+  const s = await setup({ openOn: 'any' })
   try {
     s.eventLog.appendMessage(event('把订单分页改掉'))
     await s.eventLog.tick()
@@ -126,6 +154,48 @@ test('开窗向导：未绑定的普通消息先问执行器', async () => {
     assert.match(title, /DSH 后台会话/)
     // 回复挂在用户那条消息下面，reply-in-thread 才会长出一棵新话题
     assert.equal(s.cards[0]?.replyTo, 'om-把订单分页改掉')
+  } finally {
+    await s.asm.stop()
+    s.store.close()
+  }
+})
+
+test('收窄：openOn=intent 时普通消息不弹卡，等路由层判定', async () => {
+  const s = await setup({ openOn: 'intent' })
+  try {
+    s.eventLog.appendMessage(event('帮我查下昨天的结论'))
+    await s.eventLog.tick()
+    await s.outbox.tick()
+    assert.equal(s.cards.length, 0, '收窄后普通消息不该再被当成建窗')
+  } finally {
+    await s.asm.stop()
+    s.store.close()
+  }
+})
+
+test('收窄：路由层判出 create-window 才弹执行器卡', async () => {
+  const s = await setup({ openOn: 'intent' })
+  try {
+    const ev = event('把订单分页改掉')
+    appendDecided(s, ev, 'create-window')
+    await s.eventLog.tick()
+    await s.outbox.tick()
+    assert.equal(s.cards.length, 1)
+    assert.match(JSON.stringify(s.cards[0]?.card), /新建窗口 · 选执行器/)
+    assert.equal(s.cards[0]?.replyTo, 'om-把订单分页改掉')
+  } finally {
+    await s.asm.stop()
+    s.store.close()
+  }
+})
+
+test('收窄：意图不是 create-window 就不弹卡', async () => {
+  const s = await setup({ openOn: 'intent' })
+  try {
+    appendDecided(s, event('上周谁提过扫码异常'), 'consult')
+    await s.eventLog.tick()
+    await s.outbox.tick()
+    assert.equal(s.cards.length, 0)
   } finally {
     await s.asm.stop()
     s.store.close()

@@ -74,6 +74,6 @@ export function setup(ctx: PluginContextV2): void {
     }
     inflight.add(req.requestId)
     // 订阅里不等 dsh 起完（事件总线 5 秒超时，超时会重投 → 一次点击起两个任务）
-    void open(req).finally(() => inflight.delete(req.requestId))
+    ctx.background(`起会话 ${req.requestId}`, () => open(req).finally(() => inflight.delete(req.requestId)))
   })
 }

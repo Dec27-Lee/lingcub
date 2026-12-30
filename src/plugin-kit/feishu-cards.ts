@@ -14,6 +14,8 @@ export function renderResumeCard(a: {
   note?: string
   /** 接入正在跑的窗口：按钮回调用 attach，不启动新进程 */
   attach?: boolean
+  /** 事件来源 id：开窗向导第三步选中的会话，结果要回同一个渠道 */
+  source?: string
 }): unknown {
   const buttons = a.items.slice(0, 8).map((it, i) => ({
     tag: 'button',
@@ -28,6 +30,7 @@ export function renderResumeCard(a: {
       root: a.rootMessageId ?? '',
       chat: a.chatId,
       rebind: a.rebindSessionId ?? '',
+      src: a.source ?? '',
     },
   }))
 
@@ -53,6 +56,60 @@ export function renderResumeCard(a: {
       { tag: 'action', actions: buttons },
       { tag: 'hr' },
       { tag: 'div', text: { tag: 'lark_md', content: '按钮点不动的话，直接回序号也一样。' } },
+    ],
+  }
+}
+
+/**
+ * 开窗第三步：选完工作区后问「接续已有会话 / 新开会话」。
+ *
+ * 两个按钮的 value 与第二步（k=pick）同一套字段，只换 k——
+ * 后面的处理不必再猜工作区、执行器与话题名。
+ */
+export function renderSessionChoiceCard(a: {
+  chatId: string
+  title: string
+  executor: 'claude' | 'dsh'
+  workspace: string
+  /** 可接续的会话数（只算没在跑的）；0 就不该发这张卡 */
+  count: number
+  threadId?: string
+  rootMessageId?: string
+  source?: string
+}): unknown {
+  const btn = (k: 'fresh' | 'hist', label: string, type: 'primary' | 'default'): unknown => ({
+    tag: 'button',
+    text: { tag: 'plain_text', content: label },
+    type,
+    value: {
+      k,
+      workspaceId: a.workspace,
+      exec: a.executor,
+      prompt: a.title,
+      thread: a.threadId ?? '',
+      root: a.rootMessageId ?? '',
+      chat: a.chatId,
+      src: a.source ?? '',
+    },
+  })
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'blue', title: { tag: 'plain_text', content: '新建窗口 · 接着聊还是新开' } },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: `**话题：${a.title}**` } },
+      { tag: 'div', text: { tag: 'lark_md', content: `📁 \`${a.workspace}\` · ${a.executor}` } },
+      {
+        tag: 'div',
+        text: {
+          tag: 'lark_md',
+          content: `接续：在这个工作区里挑一条历史会话接着聊（${a.count} 个可选）。\n新开：直接起一个新窗口，历史不带过来。`,
+        },
+      },
+      { tag: 'hr' },
+      {
+        tag: 'action',
+        actions: [btn('hist', `接续已有会话（${a.count} 个）`, 'primary'), btn('fresh', '新开会话', 'default')],
+      },
     ],
   }
 }

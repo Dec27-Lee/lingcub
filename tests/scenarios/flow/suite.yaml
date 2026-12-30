@@ -212,3 +212,22 @@ scenarios:
       - dsh 会话被扫到就刷新活跃时间：别因为「没说话」被标 idle 再撤掉置顶
     timeoutSec: 60
     file: tests/specs/flow/adopt-local-windows.test.ts
+  - id: FLOW-INT-013
+    title: 装配级路由：私聊消息按意图走到 consult 并回原会话
+    layer: integration
+    priority: P0
+    tags:
+      - flow
+      - routing
+      - consult
+      - integration
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/flow/route-e2e.test.ts
+    assertions:
+      - 装配级：私聊消息 → 意图 consult → 检索 → 回那个 p2p 会话，且不弹执行器卡
+      - 全链离线：message.received → 分析 → 意图 → consult → 回 p2p
+      - 装配级 relay：出草稿 → 回「发」才真发（走发件箱 transport_send），重复「发」不重发
+      - 装配级 create-window：判出建窗才弹执行器卡
+      - 装配级收窄：闲聊（intent=none）不弹卡也不回话
+    timeoutSec: 90
+    file: tests/specs/flow/route-e2e.test.ts

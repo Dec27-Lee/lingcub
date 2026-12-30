@@ -2,6 +2,7 @@
 
 import { z } from 'zod'
 import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
 import type { Capabilities } from './capabilities.ts'
 import type { Config, Projects } from './config.ts'
 import type { Ports } from './wiring.ts'
@@ -53,6 +54,8 @@ const Target = z.object({
   chatId: z.string().min(1),
   messageId: z.string().optional(),
   threadId: z.string().optional(),
+  /** 带 messageId 时是否进话题流（默认 true）。私聊里传 false：引用但不建话题。 */
+  inThread: z.boolean().optional(),
 })
 
 const IntentInput = z.object({
@@ -259,6 +262,8 @@ export function registerKernelCapabilities(deps: KernelCapabilityDeps): void {
       chatId: z.string().min(1),
       channel: z.string().optional(),
       replyTo: z.string().optional(),
+      /** 同 notify.reply 的 target.inThread：私聊里引用但不进话题 */
+      inThread: z.boolean().optional(),
       card: z.unknown(),
       sessionId: z.string().optional(),
     }),
@@ -444,6 +449,10 @@ export function registerKernelCapabilities(deps: KernelCapabilityDeps): void {
         if (!exec?.listSessions) continue
         for (const s of await exec.listSessions()) {
           if (input.cwd && s.cwd !== input.cwd) continue
+          // 与旧 #startResumeFlow 判据一致（pipeline.ts:1625-1631）：空会话恢复出来没有意义，
+          // 目录已被删除/移走的恢复出来会落在不存在的 cwd 上，只会白点一次。
+          if (s.userTurns === 0 && !s.title) continue
+          if (!existsSync(s.cwd)) continue
           out.push({ executor: kind, ...s })
         }
       }

@@ -88,3 +88,24 @@ scenarios:
       - 回滚核对清单：说清要看什么，不写「应该好了」
     timeoutSec: 120
     file: tests/specs/ops/switch.test.ts
+
+  - id: OPS-UNIT-006
+    title: 快捷方式：Windows 装桌面 + 开始菜单两处，指向无控制台的 .vbs
+    layer: unit
+    priority: P2
+    tags:
+      - ops
+      - shortcut
+      - install
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/ops/app-shortcuts.test.ts
+    assertions:
+      - 快捷方式：Windows 装桌面 + 开始菜单两处，指向无控制台的 .vbs
+      - 快捷方式：桌面被重定向时按传入的真实目录写，不硬编码 ~/Desktop
+      - 快捷方式：lnk 命令设了目标、工作目录、说明，路径中的单引号要转义
+      - 快捷方式：Linux 写 .desktop，Terminal=false 且 Exec 指向 launch-ui.sh
+      - 快捷方式：macOS 写 .command，双击由终端执行入口脚本
+    timeoutSec: 60
+    notes: 只验生成的规格数据，不真写盘：写盘动的是用户桌面，属于有副作用的操作
+    file: tests/specs/ops/app-shortcuts.test.ts

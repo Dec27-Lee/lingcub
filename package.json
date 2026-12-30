@@ -1,6 +1,6 @@
 {
   "name": "@yue/lingcub",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Lingcub — 你的 AI 调度台：消息进，任务出，结果回来",
   "type": "module",
   "bin": { "lingcub": "./dist/main.js" },
@@ -14,6 +14,7 @@
     "test:case": "node tests/scripts/run-suite.mjs",
     "test:list": "node tests/scripts/run-suite.mjs --list",
     "test:check": "node tests/scripts/run-suite.mjs --check",
+    "audit:replies": "node scripts/audit-replies.mjs",
     "docs:check": "node scripts/check-docs.mjs"
   },
   "dependencies": {

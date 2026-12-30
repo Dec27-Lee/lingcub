@@ -352,6 +352,18 @@ export async function runRuntime(opts: RuntimeOptions): Promise<void> {
     'info',
     `启动：mode=${bundle.config.mode} 工作区=${projects.workspaces.length} 插件=${bundle.discovered.length} pid=${process.pid}`,
   )
+  // 自动回复开着没有、几条策略生效：这是「为什么它没发消息」的第一现场。
+  // 巡检本身是静默的（没命中什么都不打印），不在这里说一句，出问题只能回去翻配置。
+  {
+    const ar = bundle.config.auto_reply
+    const live = ar.policies.filter((p) => p.enabled !== false).length
+    log(
+      'info',
+      ar.enabled
+        ? `自动回复：开（每 ${ar.pollSeconds} 秒看一次，冷却 ${ar.cooldownSeconds} 秒，${ar.policies.length} 条策略 / 启用 ${live} 条）`
+        : '自动回复：关（config/lingcub.yaml 的 auto_reply.enabled）',
+    )
+  }
 
   // 投递链：同一时刻只处理一条事件，避免并发写库与重复判重竞态
   let chain: Promise<unknown> = Promise.resolve()

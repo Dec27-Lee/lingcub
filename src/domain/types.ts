@@ -197,6 +197,11 @@ export type Action =
       chatId?: string
       /** 要回复的那条消息 id：带它就进它所在的话题（飞书 `--reply-in-thread`） */
       replyTo?: string
+      /**
+       * 带 replyTo 时是否进话题流（默认 true，即飞书 `--reply-in-thread`）。
+       * 私聊里设 false：仍然引用原消息，但不开话题——用户要看得出回的是哪条，又不想被话题串套住。
+       */
+      inThread?: boolean
       /** 这条回复属于哪个会话：投递成功后把消息 id 记进映射，用户引用它能找回窗口 */
       sessionId?: string
     }
@@ -205,6 +210,12 @@ export type Action =
       kind: 'post_message'
       sessionId: string
       text: string
+      /**
+       * 原样投递，不套飞书信封。
+       * 只有「按策略自动发的那句话」用它：模型看到的应该就是策略里那句原话，
+       * 不该看到「来自用户本人 · 飞书（…直接执行）」这种包装（2026-11-30 负责人要求）。
+       */
+      raw?: boolean
       /** 要投递的图片（先下载再换成路径写进正文）；图文消息可以有多张 */
       images?: { messageId: string; fileKey: string }[]
     }
@@ -220,6 +231,8 @@ export type Action =
       /** 指定频道插件（不填走默认频道）；独立 webhook 群用 */
       channel?: string
       replyTo?: string
+      /** 同 reply_only.inThread：私聊里引用但不进话题 */
+      inThread?: boolean
       card: unknown
       sessionId?: string
       /** 发完顺手置顶（每窗口一张状态卡用；就绪卡不置顶，免得一个窗口挂两条置顶） */

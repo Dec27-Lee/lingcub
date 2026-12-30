@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Capabilities } from '../../../src/kernel/capabilities.ts'
 import { ConfigSchema } from '../../../src/kernel/config.ts'
@@ -45,7 +46,8 @@ function setup(opts: { rules?: Ruleset; classifier?: { impl: Classifier; minConf
             { sessionId: 'live-1', cwd: 'E:\\ws', title: '导出', lastActive: 10, userTurns: 2, running: true },
           ],
           listSessions: async () => [
-            { sessionId: 'old-1', cwd: 'E:\\ws', title: '旧会话', lastActive: 5, userTurns: 1, running: false },
+            // cwd 必须是真目录：目录已删的会话不进候选（恢复出来会落在不存在的 cwd 上）
+            { sessionId: 'old-1', cwd: tmpdir(), title: '旧会话', lastActive: 5, userTurns: 1, running: false },
           ],
         } as unknown as Executor,
       ],

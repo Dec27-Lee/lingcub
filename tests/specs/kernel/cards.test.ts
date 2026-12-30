@@ -941,6 +941,92 @@ test('相对时间只到分钟：dsh 事实卡用秒级文案会被签名抹平�
   )
 })
 
+test('同一句文案绕回来还要能刷：入队键带上旧签名，不然卡一辈子只发一次', async () => {
+  const store = openStore(':memory:')
+  try {
+    store.insertSession(
+      session({
+        id: 'sess-dsh-cycle',
+        executor: 'dsh',
+        sessionId: 'session-cycle',
+        workspace: 'E:\\Develop_E',
+        rootMessageId: 'om_root',
+      }),
+    )
+    const patched: string[] = []
+    const channel: Channel = {
+      async send() {
+        return { status: 'sent', messageId: 'om_x' }
+      },
+      async sendCard() {
+        return { status: 'sent', messageId: 'om_card' }
+      },
+      async patchCard(messageId: string) {
+        patched.push(messageId)
+      },
+    }
+    const cfgDsh = {
+      ...cfg(),
+      sessions: { cardRefreshMs: 1 },
+      executor_policies: { dsh: { plugin: 'executor-dsh', allowRoots: ['E:\\Develop_E'] } },
+    } as Config
+    const ports: Ports = {
+      sources: new Map(),
+      classifiers: new Map(),
+      executors: new Map([
+        [
+          'executor-dsh',
+          {
+            async start() {
+              throw new Error('不该起进程')
+            },
+            async read() {
+              return []
+            },
+            async stop() {},
+          } as never,
+        ],
+      ]),
+      channels: new Map([['channel-feishu', channel]]),
+    }
+    const outbox = new Outbox(store, createDeliver({ ports, config: cfgDsh, projects: projects(), store, log: silent }))
+    const pipeline = new Pipeline({
+      store,
+      outbox,
+      config: cfgDsh,
+      projects: projects(),
+      rules: { rules: [] } as never,
+      ports,
+      sessions: store,
+      log: silent,
+      transcripts: () => undefined,
+    } as never)
+    const refresh = async (): Promise<void> => {
+      await new Promise((r) => setTimeout(r, 5))
+      await (pipeline as unknown as { refreshCards: () => Promise<number> }).refreshCards()
+      await outbox.tick(10)
+    }
+    // 第一版：卡上画「第一句」
+    store.markStopped('sess-dsh-cycle', '第一句')
+    await refresh()
+    assert.equal(patched.length, 1, '第一版要真的改到卡上')
+    // 第二版：内容变了
+    store.markStopped('sess-dsh-cycle', '第二句')
+    await refresh()
+    assert.equal(patched.length, 2, '内容变了要跟着改卡')
+    // 第三版：文案又回到第一版（dsh 事实卡的文案本来就会绕回来）
+    store.markStopped('sess-dsh-cycle', '第一句')
+    await refresh()
+    assert.equal(
+      patched.length,
+      3,
+      '同一句文案绕回来必须还能入队；入队键只认「会话+新签名」的话这里永久判重，卡就冻在旧内容上',
+    )
+  } finally {
+    store.close()
+  }
+})
+
 test('老 schema 的卡永远改不动：换一张新卡，之后改新的那张（不能每拍都换）', async () => {
   const store = openStore(':memory:')
   try {

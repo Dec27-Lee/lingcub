@@ -40,44 +40,48 @@ export function setup(ctx: PluginContextV2): void {
     suggestTemplate: string
   }
 
-  ctx.on('distribution.decided', async (e) => {
-    const payload = e.payload as {
-      event: Event
-      analysis: { summary?: string; status?: string }
-      decision: { targets?: string[] }
-    }
-    const event = payload.event
-    if (!payload.decision.targets?.includes(cfg.target)) return
-    if (payload.analysis.status !== 'ok') {
-      ctx.log('warn', `分发目标含 ${cfg.target} 但分析降级，跳过派工 ${event.id}`)
-      return
-    }
-    if (!ctx.has('task.open')) {
-      ctx.log('warn', '缺少 task.open，跳过派工')
-      return
-    }
-    // 模型只负责中间层 understanding；路由已由 distribution 规则决定，这里用配置生成 Intent。
-    const intent: Intent = {
-      eventId: event.id,
-      kind: 'dev-request',
-      topic: (payload.analysis.summary || event.text || '消息派工').replace(/\s+/g, ' ').slice(0, 120),
-      project: cfg.project,
-      suggestedAction: 'dispatch_session',
-      rationale: 'distribution 命中 dispatch 出口',
-      confidence: 0.95,
-    }
-    const via = cfg.openMode === 'pipeline' ? 'pipeline' : 'event'
-    const mode = cfg.openMode === 'headless' ? 'headless' : 'terminal'
-    const r = await ctx.submit(
-      'task.open',
-      { event, intent, dispatch: true, via, mode },
-      `dev:${event.id}`,
-      { eventId: event.id },
-    )
-    ctx.log(
-      'info',
-      `派工 ${event.id} → receipt=${r.receiptId} status=${r.status}${r.duplicate ? '（重复）' : ''}`,
-    )
+  // 派工要开会话（起进程），必须走后台：同步 await 会撞 5s 投递超时并被重投
+  // （2026-11-18 实测 8 次死信）。
+  ctx.on('distribution.decided', (e) => {
+    ctx.background(`派工 ${e.id}`, async () => {
+      const payload = e.payload as {
+        event: Event
+        analysis: { summary?: string; status?: string }
+        decision: { targets?: string[] }
+      }
+      const event = payload.event
+      if (!payload.decision.targets?.includes(cfg.target)) return
+      if (payload.analysis.status !== 'ok') {
+        ctx.log('warn', `分发目标含 ${cfg.target} 但分析降级，跳过派工 ${event.id}`)
+        return
+      }
+      if (!ctx.has('task.open')) {
+        ctx.log('warn', '缺少 task.open，跳过派工')
+        return
+      }
+      // 模型只负责中间层 understanding；路由已由 distribution 规则决定，这里用配置生成 Intent。
+      const intent: Intent = {
+        eventId: event.id,
+        kind: 'dev-request',
+        topic: (payload.analysis.summary || event.text || '消息派工').replace(/\s+/g, ' ').slice(0, 120),
+        project: cfg.project,
+        suggestedAction: 'dispatch_session',
+        rationale: 'distribution 命中 dispatch 出口',
+        confidence: 0.95,
+      }
+      const via = cfg.openMode === 'pipeline' ? 'pipeline' : 'event'
+      const mode = cfg.openMode === 'headless' ? 'headless' : 'terminal'
+      const r = await ctx.submit(
+        'task.open',
+        { event, intent, dispatch: true, via, mode },
+        `dev:${event.id}`,
+        { eventId: event.id },
+      )
+      ctx.log(
+        'info',
+        `派工 ${event.id} → receipt=${r.receiptId} status=${r.status}${r.duplicate ? '（重复）' : ''}`,
+      )
+    })
   })
 
   // 建议档：task.open 被闸住时，给反馈人一条建议（通知类已由策略闸放行）。

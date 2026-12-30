@@ -25,6 +25,7 @@
 | 改路由规则、判断谓词、三档模式 | [`design/routing.md`](design/routing.md) | 规则表与任务文档 |
 | 改执行器（claude / dsh）、工作区门禁 | [`runtime/executors.md`](runtime/executors.md) | 执行器能力对照与任务文档 |
 | 会话层、飞书卡片、桌面窗口、三端入口 | [`runtime/sessions-and-windows.md`](runtime/sessions-and-windows.md) | 能力对齐表与任务文档 |
+| 暂停 / 恢复常驻（停机、开机自启、钩子） | [`runtime/sessions-and-windows.md`](runtime/sessions-and-windows.md) 第 9 节 | 同一节与任务文档 |
 | 改平台命令与参数（飞书 / 钉钉 / claude 调用）、spawn 子进程报 ENOENT、装钩子 | [`platform/contracts.md`](platform/contracts.md) | 契约文档与 `config/*.yaml` 模板 |
 | 改配置项 | `config/*.yaml`、[`design/plugin-contract.md`](design/plugin-contract.md) | 配置 schema 与任务文档 |
 | 发版本、写 CHANGELOG | [`../AGENTS.md`](../AGENTS.md) 的版本与变更日志节 | `CHANGELOG.md` 与 `package.json` |

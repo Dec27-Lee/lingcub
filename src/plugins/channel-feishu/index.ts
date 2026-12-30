@@ -62,7 +62,20 @@ export const manifest = {
       '--content',
       '{{card}}',
     ]),
-    cardArgs: z.array(z.string()).default([
+    /** 引用回复一张卡但不进话题流（私聊用） */
+    cardReplyArgsQuoted: z.array(z.string()).default([
+      'im',
+      '+messages-reply',
+      '--as',
+      'bot',
+      '--message-id',
+      '{{replyTo}}',
+      '--msg-type',
+      'interactive',
+      '--content',
+      '{{card}}',
+    ]),
+  cardArgs: z.array(z.string()).default([
       'im',
       '+messages-send',
       '--as',
@@ -72,9 +85,25 @@ export const manifest = {
       '--msg-type',
       'interactive',
       '--content',
-      '{{card}}',
-    ]),
-    /** 按人私聊（重点消息）：--user-id 与 --chat-id 互斥，幂等键 ≤50 字符 */
+    '{{card}}',
+  ]),
+  /**
+   * Token 保活：每 N 小时跑一次**真实只读调用**。
+   *
+   * 实测（2026-11-13）：飞书 user access token 只有 2 小时；过了之后 CLI 会在下一次调用时
+   * 用 refresh 换新，并把 refresh 有效期一起顺延（11:20 过期 → 12:15 调用成功 → 顺延到 14:15 / 11-20）。
+   * 所以只要「每周至少用一次」，refresh 就不会过期；没人用的时候（放假、只跑 bot）才会掉。
+   * 这里用一条最轻的只读命令当心跳，不碰业务数据。
+   */
+  keepalive: z
+    .object({
+      enabled: z.boolean().default(true),
+      everyHours: z.number().positive().default(12),
+      args: z.array(z.string()).default(['im', '+chat-list', '--as', 'user', '--page-size', '1']),
+      timeoutMs: z.number().int().positive().default(30_000),
+    })
+    .default({}),
+  /** 按人私聊（重点消息）：--user-id 与 --chat-id 互斥，幂等键 ≤50 字符 */
     dmArgs: z.array(z.string()).default([
       'im',
       '+messages-send',
@@ -161,6 +190,22 @@ export const manifest = {
       '--content',
       '{{content}}',
     ]),
+    /**
+     * 引用回复但**不进话题流**（不带 --reply-in-thread）。
+     * 私聊走这条：飞书会把回复显示成「引用你那条消息」，但不会把它变成话题串。
+     */
+    replyArgsQuoted: z.array(z.string()).default([
+      'im',
+      '+messages-reply',
+      '--as',
+      'bot',
+      '--message-id',
+      '{{replyTo}}',
+      '--msg-type',
+      'text',
+      '--content',
+      '{{content}}',
+    ]),
   }),
 }
 
@@ -200,7 +245,9 @@ export function setup(ctx: PluginContext<typeof manifest>): void {
       const chatId = a.chatId ?? cfg.defaultChatId
       if (!replyTo && !chatId) throw new Error('channels.feishu.defaultChatId 未配置，不知道发到哪')
 
-      const args = renderArgs(replyTo ? cfg.replyArgs : cfg.args, {
+      // 私聊传 inThread:false → 引用但不建话题；其余情况维持原来的「回到话题里」
+      const tmpl = replyTo ? (a.inThread === false ? cfg.replyArgsQuoted : cfg.replyArgs) : cfg.args
+      const args = renderArgs(tmpl, {
         chatId,
         replyTo: replyTo ?? '',
         // 收文本是裸的、发文本要套一层，这里统一从代码生成，避免手写 JSON 出错
@@ -223,7 +270,8 @@ export function setup(ctx: PluginContext<typeof manifest>): void {
     async sendCard(a, dedupeKey): Promise<SendResult> {
       const chatId = a.chatId || cfg.defaultChatId
       if (!chatId) throw new Error('channels.feishu.defaultChatId 未配置，不知道发到哪')
-      const args = renderArgs(a.replyTo ? cfg.cardReplyArgs : cfg.cardArgs, {
+      const tmpl = a.replyTo ? (a.inThread === false ? cfg.cardReplyArgsQuoted : cfg.cardReplyArgs) : cfg.cardArgs
+      const args = renderArgs(tmpl, {
         chatId,
         replyTo: a.replyTo ?? '',
         card: JSON.stringify(renderAnyCard(a.card)),
@@ -380,6 +428,52 @@ export function setup(ctx: PluginContext<typeof manifest>): void {
   }
 
   ctx.register(channel)
+  startKeepalive(ctx)
+}
+
+/** 到点没有：从没跑过（0）算到期；否则按小时窗口判断。纯函数，便于断言。 */
+export function keepaliveDue(lastAt: number, now: number, everyHours: number): boolean {
+  if (!Number.isFinite(lastAt) || lastAt <= 0) return true
+  return now - lastAt >= everyHours * 3_600_000
+}
+
+/**
+ * token 保活：首次启动 60 秒后跑一次，之后每 10 分钟检查一次是否到点。
+ * 失败只告警，不阻断任何业务；成功也不改业务状态——它只是一次心跳。
+ */
+function startKeepalive(ctx: PluginContext<typeof manifest>): void {
+  const cfg = ctx.config
+  const k = cfg.keepalive
+  if (!k.enabled) {
+    ctx.log('info', '飞书 token 保活：配置里关掉了')
+    return
+  }
+  let lastAt = 0
+  let running = false
+  const tick = async (): Promise<void> => {
+    if (running) return
+    if (!keepaliveDue(lastAt, Date.now(), k.everyHours)) return
+    running = true
+    const started = Date.now()
+    try {
+      const r = await runOnce({ binary: cfg.binary, args: k.args, timeoutMs: k.timeoutMs })
+      if (r.code === 0) {
+        lastAt = Date.now()
+        ctx.log('info', `飞书 token 保活：ok（${Date.now() - started}ms）`)
+      } else {
+        ctx.log('warn', `飞书 token 保活失败（exit=${r.code ?? 'null'}）：${r.stderr.trim().slice(0, 200)}`)
+      }
+    } catch (err) {
+      ctx.log('warn', `飞书 token 保活异常：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      running = false
+    }
+  }
+  const first = setTimeout(() => void tick(), 60_000)
+  first.unref?.()
+  const timer = setInterval(() => void tick(), 10 * 60_000)
+  timer.unref?.()
+  ctx.log('info', `飞书 token 保活已注册：每 ${k.everyHours} 小时一次（${cfg.binary} ${k.args.join(' ')}）`)
 }
 
 /**

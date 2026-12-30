@@ -23,7 +23,11 @@ scenarios:
       - 自动回复：busy 条件里填比对文本要报错（语义不对，别悄悄按错的跑）
       - 自动回复事实：Stop 之后记为「停了」，投递之后记为「在跑」
       - 触发判据：不填比对文本就只看时机
-      - 自动回复真的投进窗口：策略命中 → 发件箱 → 执行器 post（带来源标记）
+      - 自动回复真的投进窗口：策略命中 → 发件箱 → 执行器 post（只发策略原话）
+      - 自动回复策略规范化：去空白、丢空匹配行、afterSeconds=0 不落盘
+      - 自动回复策略规范化：整组只剩空行 → 条件退化成「只看时机」，不留空文本项
+      - 自动回复策略规范化：旧写法字符串按「包含」；写错的条件直接报错
+      - 默认配置：与参考项目一致，报错正文能直接命中
     timeoutSec: 60
     file: tests/specs/routing/auto-reply.test.ts
   - id: ROUTING-INT-002
@@ -99,3 +103,24 @@ scenarios:
       - 仓库自带的 config/rules.yaml 能加载
     timeoutSec: 60
     file: tests/specs/routing/rules.test.ts
+  - id: ROUTING-UNIT-005
+    title: 意图规则表：一张表服务多来源，首个命中即停
+    layer: unit
+    priority: P0
+    tags:
+      - routing
+      - intents
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/routing/intents.test.ts
+    assertions:
+      - 私聊里的建窗指令判成 create-window，并记下命中的规则
+      - 同一张表服务多个来源：sources 谓词决定谁命中
+      - 渠道谓词按 channelKinds 精确匹配，群消息不命中私聊规则
+      - 首个命中即停：两条都能匹配时只认第一条
+      - 都不命中返回 null（留给模型兜底），不是 none
+      - intent=none 可以被规则显式表达（例如黑名单式的「被叫停」）
+      - 加载期校验：id 重复、非法正则、空谓词、未知键、未知意图都报错
+      - 仓库自带的 config/intents.yaml 能加载，且四桶都在合法枚举里
+    timeoutSec: 60
+    file: tests/specs/routing/intents.test.ts

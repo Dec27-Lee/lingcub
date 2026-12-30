@@ -8,7 +8,7 @@
 | 顺序 | 文档 | 读完应该能回答 |
 | --- | --- | --- |
 | 1 | [executors.md](executors.md) | claude 与 dsh 各能干什么、启动命令是什么、失败怎么归类？ |
-| 2 | [sessions-and-windows.md](sessions-and-windows.md) | 一个话题怎么对应一个可继续的会话？窗口、卡片、三端怎么同步？ |
+| 2 | [sessions-and-windows.md](sessions-and-windows.md) | 一个话题怎么对应一个可继续的会话？窗口、卡片、三端怎么同步？停机 / 恢复按什么顺序做？ |
 
 先看「谁去执行」，再看「执行的结果挂在哪」。两份都依赖 [`../design/domain-model.md`](../design/domain-model.md) 的 Session / Work 定义。
 

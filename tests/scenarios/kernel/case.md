@@ -1,6 +1,6 @@
 # kernel 场景说明（case.md）
 
-- **层级目录**：`tests/specs/kernel/`（40 个用例文件，279 条断言）
+- **层级目录**：`tests/specs/kernel/`（41 个用例文件，282 条断言）
 - **执行真相**：[suite.yaml](suite.yaml)（runner 只读它；本文件给人看）
 - **规范**：[../../README.md](../../README.md)
 
@@ -68,6 +68,7 @@
 | `KERNEL-UNIT-038` | unit | P1 | `transcript.test.ts` | 16 | 反查人话：跳过系统产物与工具回执，取最后一条真正的输入 |
 | `KERNEL-UNIT-039` | unit | P1 | `v2-ownership.test.ts` | 2 | 控制权：开关没切到场景档就不装配，避免与旧 Pipeline 双回 |
 | `KERNEL-INT-040` | integration | P1 | `workspace-order.test.ts` | 3 | 工作区列表：配置里登记的仓库排第一（别把子目录顶到第一个） |
+| `KERNEL-UNIT-044` | unit | P0 | `turn-facts.test.ts` | 3 | 会话事实：转录刚写过 → 还在跑，正文与标题都带出来 |
 
 ## 5. 夹具与清理
 

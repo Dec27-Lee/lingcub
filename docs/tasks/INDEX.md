@@ -17,6 +17,11 @@
 
 | 任务 ID | 任务 | 涉及模块 | 当前状态 | 相关文档 | 任务概述 |
 | --- | --- | --- | --- | --- | --- |
+| 20261215-dec27lee-ZW4MVBYU | 常驻停机与恢复手册 | `docs/runtime/`<br>`docs/tasks/` | 已完成 | [文档](202612/20261215-dec27lee-ZW4MVBYU-常驻停机与恢复手册.md) | 运行手册补 §9 停机与恢复：停常驻须树杀 supervise（只杀 run 会被 5s 拉起）、卸 Startup 自启、清 live 与 CC Switch common 钩子（cc-switch 退出后写库）；含恢复命令、停机缺口与双向判据。纯文档，docs:check 通过。 |
+| 20261201-dec27lee-VBLPM7RN | 一键打开桌面面板 | `src/desktop/`<br>`scripts/`<br>`tests/` | 待验收 | [文档](202612/20261201-dec27lee-VBLPM7RN-一键打开桌面面板.md) | 双击入口→无控制台 vbs→`--app` 窗口，补齐专用 profile、favicon、去 `windowsHide`、`color-scheme` + 滚动条皮肤；二级页（追踪、插件 iframe）改引同一套 token/组件，修插件页样式 403。792 测试全绿。 |
+| 20261130-dec27lee-ATZZEH6Y | 桌面端UI重构与插件配置菜单 | `src/desktop/`<br>`src/kernel/config-schema.ts`<br>`tests/` | 待验收 | [文档](202611/20261130-dec27lee-ATZZEH6Y-桌面端UI重构与插件配置菜单.md) | 第二版照搬 DSH 设计规范：`--dsw-*` 色板与语义 token、DSH 字体栈与控件度量（按钮 36/输入 40/卡片 r20）、侧栏 248 + 页头/滚动内容/页脚骨架；页面全走组件类。769 测试全绿。 |
+| 20261130-dec27lee-AAVJCEHB | 自动回复配置页 | `src/desktop/`<br>`src/kernel/`<br>`src/routing/`<br>`config/` | 待验收 | [文档](202611/20261130-dec27lee-AAVJCEHB-自动回复配置页.md) | 补编辑界面（策略卡 + 条件可视化增删 + 弹窗校验）；默认值与参考项目对齐；事实源从 Stop 钩子改为**转录**（报错轮次钩子常不来，实测标题才是唯一报错痕迹），比对面含标题但仅在本轮无正文时生效，默认策略改 contains。756 测试绿、6 条变异反证红。 |
+| 20261113-dec27lee-9TVP96LB | 私聊入内核统一路由 | `src/plugins/`<br>`src/routing/`<br>`config/` | 进行中 | [文档](202611/20261113-dec27lee-9TVP96LB-私聊入内核统一路由.md) | 私聊消息按规则表判意图（开窗/咨询/代发/无动作）+ 模型兜底，三出口已上线；群里只认新话题与 #新窗，闲聊不插话。事件长活统一走 ctx.background。741 测试绿。 |
 | 20261110-dec27lee-TMPRC8K9 | 测试临时目录回收 | `scripts/`<br>`tests/`<br>`package.json` | 已完成 | [文档](202611/20261110-dec27lee-TMPRC8K9-测试临时目录回收.md) | 测试入口统一把临时目录收进可回收的根，跑完自动删；清掉 %TEMP% 下 3.7 万个历史残留目录。 |
 | 20261109-dec27lee-9RYKY9XY | 单元测试重建 | `tests/`<br>`package.json`<br>`scripts/` | 已完成 | [文档](202611/20261109-dec27lee-9RYKY9XY-单元测试重建.md) | `test/`→`tests/`：118 用例归 9 域（`specs/<域>` + `scenarios/<域>/{case.md,suite.yaml}`），补 runner（--suite/--case/--list/--check，产物 `tests/out/`）；612 断言全绿。 |
 | 20261109-dec27lee-LLF6RRBY | 一次性会话转录清理 | `src/kernel/`<br>`src/plugin-kit/`<br>`src/plugins/`<br>`config/` | 已完成 | [文档](202611/20261109-dec27lee-LLF6RRBY-一次性会话转录清理.md) | 分析与分类每次 `claude -p` 在 `~/.claude/projects` 留 300KB 转录（4 天 188MB）。发起时记会话 id，每小时按 id 删超期；历史 601 个（182.7MB）已补登记，你自己的 44 个不进清单。625 测试绿。 |

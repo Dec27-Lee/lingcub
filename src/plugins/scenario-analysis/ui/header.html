@@ -1,10 +1,25 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 插槽页与主面板共用 token；背景透明，让宿主页面的底色透出来 -->
+<link rel="stylesheet" href="/ui/tokens.css">
+<link rel="stylesheet" href="/ui/components.css">
 <style>
-:root { color-scheme: light dark }
-html,body { margin:0; background:transparent }
-html,body { background:#0e1117 }
-body { color:#e7eaf0; font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace; padding:10px 0; opacity:.72 }
-@media (prefers-color-scheme: light){html,body{background:#f6f7f9}body{color:#1c2330}}
-</style></head>
-<body>分析器已启用 · 中间层插件插槽</body></html>
+  html, body { margin: 0; background: transparent; }
+  body.slot {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 16px;
+    color: var(--dsw-alias-label-tertiary);
+    font-family: var(--dsw-font-family);
+    font-size: 12px;
+  }
+  .slot-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--dsw-alias-state-success-primary);
+    flex: none;
+  }
+</style>
+</head>
+<body class="slot"><span class="slot-dot"></span><span>分析器已启用 · 中间层插件插槽</span></body>
+</html>

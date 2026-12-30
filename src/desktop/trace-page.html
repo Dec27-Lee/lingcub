@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>幺幺零 · 消息追踪</title>
+<link rel="icon" href="/ui/favicon.ico?t=__UI_TOKEN__" sizes="16x16 32x32 48x48">
+<!-- 与主面板同一套三层样式：token → 组件 → 布局，页面里不写死颜色与字体 -->
+<link rel="stylesheet" href="/ui/tokens.css?t=__UI_TOKEN__">
+<link rel="stylesheet" href="/ui/components.css?t=__UI_TOKEN__">
+<link rel="stylesheet" href="/ui/layout.css?t=__UI_TOKEN__">
+<link rel="stylesheet" href="/ui/scrollbar.css?t=__UI_TOKEN__">
+<script src="/ui/theme.js?t=__UI_TOKEN__"></script>
+</head>
+<body>
+<div class="app app-plain">
+  <main class="main">
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-title">消息追踪</h1>
+        <p class="page-sub" id="pageSub">输入 eventId，看它走过的每一步</p>
+      </div>
+      <div class="page-actions">
+        <div class="segmented" id="themeSwitch" role="group" aria-label="主题">
+          <button class="segmented-item" data-theme-pref="auto" title="跟随系统">自动</button>
+          <button class="segmented-item" data-theme-pref="light" title="亮色">亮</button>
+          <button class="segmented-item" data-theme-pref="dark" title="暗色">暗</button>
+        </div>
+        <a class="btn btn-ghost btn-sm" id="back" href="#">← 返回面板</a>
+      </div>
+    </header>
+    <section class="page-body" id="view">
+      <div class="toolbar">
+        <input class="input" id="id" placeholder="eventId，例如 evt_…" autocomplete="off">
+        <button class="btn btn-primary btn-sm" id="go">查看</button>
+        <span class="toolbar-count" id="hint">回车也可以</span>
+      </div>
+      <div class="empty" id="out">输入 eventId，查看 原始事件 → AI 分析 → 分发决策 → 发件箱 / 会话。</div>
+    </section>
+    <footer class="page-foot"><span>Lingcub · 消息追踪</span><span id="updated"></span></footer>
+  </main>
+</div>
+<script>
+const T=__TOKEN__;
+const q=(s)=>document.querySelector(s);
+const esc=(s)=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const out=q('#out'), input=q('#id');
+q('#back').href='/?t='+T;
+
+// 主题三档：与主面板共用 theme.js 和 localStorage，来回切不会一边亮一边暗
+(function(){
+  const wrap=q('#themeSwitch');
+  const paint=()=>{
+    const pref=(window.LingcubTheme&&window.LingcubTheme.pref())||'auto';
+    wrap.querySelectorAll('[data-theme-pref]').forEach(b=>b.classList.toggle('active',b.dataset.themePref===pref));
+  };
+  wrap.querySelectorAll('[data-theme-pref]').forEach(b=>{
+    b.onclick=()=>{ if(window.LingcubTheme)window.LingcubTheme.set(b.dataset.themePref); paint(); };
+  });
+  window.addEventListener('lingcub:theme',paint);
+  paint();
+})();
+
+/* ---- 组件小积木：页面只拼这些，不自己写样式 ---- */
+function section(title,hint,body){
+  return '<section class="section"><header class="section-head"><h2 class="section-title">'+esc(title)+'</h2>'
+    +(hint?'<span class="section-hint">'+esc(hint)+'</span>':'')+'</header>'+body+'</section>';
+}
+function kvRows(pairs){
+  const rows=pairs.filter(p=>p).map(p=>'<tr><td class="kv-key">'+esc(p[0])+'</td><td>'+p[1]+'</td></tr>').join('');
+  return '<div class="table-wrap"><table class="table table-kv"><tbody>'+rows+'</tbody></table></div>';
+}
+function cell(v){ return esc(v==null||v===''?'—':v) }
+function tag(text,kind){ return '<span class="tag'+(kind?' tag-'+kind:'')+'">'+esc(text)+'</span>' }
+function table(headers,rows,emptyText){
+  if(!rows)return '<div class="empty">'+esc(emptyText||'暂无')+'</div>';
+  return '<div class="table-wrap"><table class="table"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')
+    +'</tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function statusTag(s){
+  const t=String(s||'');
+  if(t==='done'||t==='ok'||t==='succeeded'||t==='active')return tag(t,'ok');
+  if(t==='dead'||t==='failed'||t==='error')return tag(t,'danger');
+  if(t==='pending'||t==='running'||t==='degraded')return tag(t,'warn');
+  return tag(t||'—','muted');
+}
+
+function render(t){
+  const e=t.event||{};
+  const aEv=(t.events||[]).find(x=>x.kind==='message.analyzed');
+  const dEv=(t.events||[]).find(x=>x.kind==='distribution.decided');
+  const a=aEv&&aEv.payload?aEv.payload.analysis:null;
+  const d=dEv&&dEv.payload?dEv.payload.decision:null;
+
+  let h=section('原始事件',e.receivedAt?String(e.receivedAt).replace('T',' ').replace('Z',''):'',
+    kvRows([
+      ['事件',cell(e.id)],
+      ['来源',cell(e.source)],
+      ['会话',cell(e.channel&&(e.channel.name||e.channel.id))],
+      ['发送者',cell(e.actor&&(e.actor.name||e.actor.id))],
+      ['正文','<div class="trace-text">'+esc(e.text||'—')+'</div>'],
+    ]));
+
+  h+=section('AI 分析','',
+    a?kvRows([
+      ['状态',statusTag(a.status)],
+      ['尝试','#'+cell(a.attempt||1)],
+      ['来源',cell(a.origin||'live')],
+      ['摘要','<div class="trace-text">'+esc(a.summary||'—')+'</div>'],
+      ['紧急度',cell(a.urgency)],
+      ['实体',cell((a.entities||[]).join('、'))],
+      ['上下文',cell(a.contextVia)+' · '+cell(a.contextCount)+' 条'],
+      ['模型',cell(a.model)],
+      ['耗时',a.latencyMs==null?'—':cell(a.latencyMs)+' ms'],
+      a.error?['错误','<div class="alert alert-danger">'+esc(a.error)+'</div>']:null,
+    ].filter(Boolean)):'<div class="empty">没有 message.analyzed 事件</div>');
+
+  h+=section('分发决策','',
+    d?kvRows([['规则',cell(d.ruleId||'none')],['出口',cell((d.targets||[]).join('、')||'none')]])
+     :'<div class="empty">没有 distribution.decided 事件</div>');
+
+  const ob=t.outbox||[];
+  h+=section('发件箱','共 '+ob.length+' 条',
+    table(['#','状态','动作','去重键','尝试','错误'],ob.map(x=>
+      '<tr><td class="mono">'+esc(x.id)+'</td><td>'+statusTag(x.status)+'</td>'
+      +'<td>'+esc(x.action&&x.action.kind)+'</td><td class="mono">'+esc(x.dedupeKey)+'</td>'
+      +'<td class="mono">'+esc(x.attempts)+'</td><td>'+(x.lastError?'<span class="text-danger">'+esc(x.lastError)+'</span>':'—')+'</td></tr>'
+    ).join(''),'暂无发件记录'));
+
+  const ss=t.sessions||[];
+  h+=section('会话','共 '+ss.length+' 个',table(['会话','状态','工作区','标题'],ss.map(x=>
+    '<tr><td class="mono">'+esc(x.id)+'</td><td>'+statusTag(x.status)+'</td>'
+    +'<td class="mono">'+esc(x.workspace)+'</td><td>'+esc(x.title||'—')+'</td></tr>').join(''),'还没开窗'));
+
+  const ws=t.works||[];
+  h+=section('工作项','共 '+ws.length+' 个',table(['工作项','状态','项目','会话'],ws.map(x=>
+    '<tr><td class="mono">'+esc(x.id)+'</td><td>'+statusTag(x.status)+'</td>'
+    +'<td>'+esc(x.project||'—')+'</td><td class="mono">'+esc(x.sessionId||'未开窗')+'</td></tr>').join(''),'还没有工作项'));
+
+  const os=t.outcomes||[];
+  h+=section('结果回执','共 '+os.length+' 条',
+    os.length?'<div class="list">'+os.map(x=>'<div class="list-row"><div>'
+      +'<div class="hint">'+esc(x.kind||'')+'</div>'
+      +'<div>'+esc((x.payload&&x.payload.text)||'—')+'</div></div></div>').join('')+'</div>'
+     :'<div class="empty">还没有回执</div>');
+
+  h+=section('原始 JSON','给排查用',
+    '<details class="trace-json"><summary>展开</summary><pre class="code-block">'+esc(JSON.stringify(t,null,2))+'</pre></details>');
+
+  out.className='';
+  out.innerHTML=h;
+  q('#pageSub').textContent='事件 '+String(e.id||'').slice(0,24)+' · 来源 '+String(e.source||'—');
+  q('#updated').textContent='更新于 '+new Date().toLocaleTimeString();
+}
+
+async function load(){
+  const eventId=input.value.trim();
+  if(!eventId){out.className='empty';out.textContent='缺少 eventId';return}
+  out.className='empty';out.textContent='读取中…';
+  try{
+    const r=await fetch('/api/trace?t='+T+'&eventId='+encodeURIComponent(eventId));
+    const d=await r.json();
+    if(d.ok)render(d.trace);
+    else{out.className='alert alert-danger';out.textContent='失败：'+(d.error||'未知');}
+  }catch(e){out.className='alert alert-danger';out.textContent='失败：'+e.message}
+}
+q('#go').onclick=load;
+input.addEventListener('keydown',e=>{if(e.key==='Enter')load()});
+const preset=new URLSearchParams(location.search).get('eventId');
+if(preset){input.value=preset;load()}
+</script>
+</body>
+</html>

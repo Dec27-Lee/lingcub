@@ -161,13 +161,23 @@
 - **飞书话题 id 与根消息 id 不是同一个值**（2026-11-06 实测）：话题是 `omt_…`，根消息是 `om_…`；
   `+messages-reply --reply-in-thread` 发新话题时只能拿到根消息 id，用户在话题里说话的事件里才同时有
   `thread_id=omt_…` 与 `root_id=om_…`。所以话题路由必须「先按 thread_id 查、再按 root_id 查」，
- 只认其中一个会出现「同一话题被反复当新话题开窗」（`store.findSessionByThread` 已按两列匹配）。
+  只认其中一个会出现「同一话题被反复当新话题开窗」（`store.findSessionByThread` 已按两列匹配）。
+- **新话题的第一条消息只有 `thread_id`、没有 `root_id`**（2026-11-17 实测）：话题群里用户发起新话题时，
+  入站事件带 `thread_id=omt_…`、`root_id` 缺省；话题内的回复则两者都有。普通群（非话题群）消息两者都没有。
+  这是区分「新话题 / 话题内回复 / 普通群消息」的唯一可靠判据——按 `root_id` 有无分三态，
+  不要用「文本像不像任务」猜（意图规则表的 `threadRoot` 谓词就按这条实现）。
 - **按人发消息比按会话发更省事**（2026-11-06 实测）：`im +messages-send --as bot --user-id ou_… --idempotency-key k`
   能直接发给某个人（`--user-id` 与 `--chat-id` 互斥）；反过来先拿 p2p 会话 id 反而卡权限——
   `contact +get-user` 报 `missing_scope: contact:user.basic_profile:readonly`，`contact +search-user` 返回空数组。
   所以重点私聊走 `--user-id`，不去解析 p2p `oc_`。
 - **bot 能撤回自己发的消息**（2026-11-06 实测）：`im messages delete --as bot --message-id om_… --yes`，群里与 p2p 都有效；
   真连体检就用「发卡 → 拿 id → 改卡 → 置顶 → 撤置顶 → 撤回」一条链，跑完不留垃圾。
+- **后台勾权限 ≠ 本地 token 生效，必须重走一次 `auth login`**（2026-11-13 实测）：开放平台里勾了
+  `search:message` / `calendar:calendar.event:read` / `contact:user.basic_profile:readonly` 之后，直接调仍然
+  `missing_scope`；跑一次 `auth login --scope "<三个>" --no-wait --json` + `--device-code` 换到新 token 才通。
+  授权后三条命令的实测结果：`im +messages-search --as user --query 扫码 --page-size 2` → `ok:true` 且返回
+  `chat_id`/`message_id`/`total`；`calendar +agenda --as user` → `ok:true`；`contact +get-user --as user` → `ok:true`（name 是「他们叫我跃总」）。
+  设备码链接 10 分钟过期，过期就重新 `auth login --no-wait` 取新链接（重跑会让上一轮的 code 作废）。
 - **飞书卡片 patch 的频率要自己控住**（2026-11-06 实测）：状态卡每 2 秒刷新一次，卡里带「已 3 分 12 秒」这种秒级文案，
   整卡哈希每秒都变 → 会真的每 2 秒 patch 一次。签名前必须把秒级抖动抹平（`stableCardSignature`），否则既撞频率限制也没意义。
 - **置顶撤不撤只看「窗口还开着吗」**（2026-11-09 修正）：`sessions.staleMinutes` 曾用来决定「多久没动静算停」，
@@ -180,3 +190,8 @@
   写之前先按正斜杠 + 盘符大写归一（`trustKey`）。另：纯文件夹（非 git、无 `.claude`/`.mcp.json`）本来就不弹确认。
 - 飞书图片上传：`lark-cli im images create --as bot --data - --file image=<path> --format json`，stdin 传 `{"image_type":"message"}`；`--data '<json>'` 在本机报 `invalid JSON format`，必须走 `--data -`。
 - 上传返回 `data.image_key`；飞书群自定义机器人 webhook 卡片可直接使用 `{tag:'img', img_key}`，实测 HTTP 200。
+- **user access token 只有 2 小时，用一次就续（2026-11-13 实测）**：11:20 过期后 12:15 调
+  `im +chat-list --as user` 仍成功，`auth status` 的 `expiresAt` 顺延到 14:15、`refreshExpiresAt` 顺延到 11-20；
+  **`auth status` 本身不触发刷新**（调用前后 expiresAt 不变），必须有一次真实 API 调用。所以「保活」= 每 N 小时一次只读心跳，
+  实现在 `channels.feishu.keepalive`（`channel-feishu` 插件，默认 12 小时、命令 `im +chat-list --page-size 1`）。
+  不做的话，放着不用超过 refresh 窗口（本机实测约 7 天）就掉，表现为读文档/任务全部失败。

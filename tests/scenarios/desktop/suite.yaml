@@ -80,6 +80,8 @@ scenarios:
       - 常驻主循环：没有来源也能跑起来，收到停止信号后优雅退出且释放锁
       - 常驻主循环：两个实例不能同时跑
       - 桌面面板：写配置只落覆盖层，基线 YAML 不动
+      - 桌面面板：自动回复策略按结构化草稿落盘，空匹配行被丢掉
+      - 桌面面板：样式与主题脚本按令牌提供，白名单之外不认
       - 桌面面板：无令牌 403，有令牌能拿到真实状态
       - 桌面面板：首页只在带令牌时可访问
       - 保存并重启：请求文件出现后优雅退出，退出码标记「要重启」
@@ -103,3 +105,105 @@ scenarios:
       - UI 目录：路径穿越和未启用插件不暴露
     timeoutSec: 60
     file: tests/specs/desktop/ui-catalog.test.ts
+  - id: DESK-UNIT-007
+    title: 配置页：自动回复策略画成卡片，条件说成人话
+    layer: unit
+    priority: P1
+    tags:
+      - desktop
+      - settings
+      - auto
+      - reply
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/desktop/settings-policies.test.ts
+    assertions:
+      - 配置页：自动回复策略画成卡片，条件说成人话
+      - 配置页：编辑弹窗读表单，空匹配行不写进草稿
+      - 配置页：空回复与 busy 缺秒数都拦得住
+    timeoutSec: 60
+    notes: 页面脚本放进最小 DOM 桩里跑，验的是渲染与校验的真行为，不依赖浏览器
+    file: tests/specs/desktop/settings-policies.test.ts
+  - id: DESK-UNIT-009
+    title: 主题：默认跟随系统，系统是暗就贴暗
+    layer: unit
+    priority: P1
+    tags:
+      - desktop
+      - theme
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/desktop/theme.test.ts
+    assertions:
+      - 主题：默认跟随系统，系统是暗就贴暗
+      - 主题：手动选了亮/暗就压过系统，并持久化
+      - 主题：上次的选择要记住；选回自动后跟系统走
+    timeoutSec: 60
+    notes: theme.js 放进最小桩里跑，验三档选择、跟随系统与 localStorage 持久化
+    file: tests/specs/desktop/theme.test.ts
+  - id: DESK-UNIT-008
+    title: 配置归属：核心字段进 core，排第一
+    layer: unit
+    priority: P1
+    tags:
+      - desktop
+      - settings
+      - plugin
+      - config
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/desktop/plugin-config.test.ts
+    assertions:
+      - 配置归属：核心字段进 core，排第一
+      - 配置归属：scenarios.analysis 归到分析插件
+      - 配置归属：段名查不到插件时落回 core，字段不丢
+      - 配置归属：executor_policies 字段整片跳过
+      - 配置归属：未登记插件 id 用去前缀的名字
+      - 配置归属：core 第一，其余按中文名排，同名按插件 id
+    timeoutSec: 60
+    notes: 纯函数：输入字段表与「段名 → 插件 id」，验归属/中文名/排序，不碰文件与进程
+    file: tests/specs/desktop/plugin-config.test.ts
+
+  - id: DESK-UNIT-010
+    title: 开窗：装了 Chrome 就用无地址栏 --app 窗口
+    layer: unit
+    priority: P1
+    tags:
+      - desktop
+      - launcher
+      - window
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/desktop/open-window.test.ts
+    assertions:
+      - 开窗：装了 Chrome 就用无地址栏 --app 窗口
+      - 开窗：Chrome 不在时退到 Edge（Windows 一定有 Edge）
+      - 开窗：一个 Chromium 系都没有时退回系统默认打开方式
+      - 开窗：*nix 的命令名不参与存在性判断（Linux 的兜底靠 spawn 报 ENOENT）
+      - 开窗：子进程要 detached + 不继承 IO，否则关掉入口脚本窗口会连带杀掉浏览器
+      - 开窗：浏览器不存在时不能抛未捕获异常，只报告失败
+      - 开窗：Windows 候选顺序固定（Chrome 优先，Edge 兜底）
+    timeoutSec: 60
+    notes: 纯决策函数 + 假 spawn：验挑哪个浏览器、传什么参数、失败怎么收，不真起浏览器进程
+    file: tests/specs/desktop/open-window.test.ts
+
+  - id: DESK-UNIT-011
+    title: 二级页：追踪页引用三层样式与主题脚本，不自己写颜色
+    layer: unit
+    priority: P1
+    tags:
+      - desktop
+      - ui
+      - secondary-page
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/desktop/secondary-pages.test.ts
+    assertions:
+      - 二级页：追踪页引用三层样式与主题脚本，不自己写颜色
+      - 二级页：追踪页用组件类拼装，不用裸标签裸样式
+      - 二级页：插件 iframe 页共用同一套 token 与组件
+      - 二级页：/ui/ 静态资源不校验令牌（插件 iframe 带不上令牌）
+      - 二级页：追踪页从文件懒读，不再内联在 server.ts 里
+    timeoutSec: 60
+    notes: 静态判据：读页面与 server.ts 源码，验「二级页与主面板共用同一套样式」不被改回去
+    file: tests/specs/desktop/secondary-pages.test.ts

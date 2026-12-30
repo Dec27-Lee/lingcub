@@ -128,7 +128,10 @@ export interface Channel {
   send(a: Action, dedupeKey: string): Promise<SendResult>
   /** 发一张新卡；返回 messageId（之后原地改它） */
   /** pin=true 时频道会在发卡后置顶（只给「每窗口一张状态卡」用，别给就绪卡也置顶） */
-  sendCard?(a: { chatId: string; replyTo?: string; card: unknown; pin?: boolean }, dedupeKey: string): Promise<SendResult>
+  sendCard?(
+    a: { chatId: string; replyTo?: string; inThread?: boolean; card: unknown; pin?: boolean },
+    dedupeKey: string,
+  ): Promise<SendResult>
   /** 原地改卡（飞书只允许改 14 天内、自己发的 interactive 消息） */
   patchCard?(messageId: string, card: unknown): Promise<void>
   /** 按人私聊一张卡（open_id 直发，不需要先知道 p2p 会话 id） */

@@ -105,12 +105,22 @@ export const ConfigSchema = z.object({
    */
   contextWindow: z.number().nonnegative().default(0),
 
-  /** 自动回复：窗口停下或跑太久时替你说一句（参考项目 auto-reply 插件） */
+  /**
+   * 自动回复：窗口停下或跑太久时替你说一句（参考项目 auto-reply 插件）。
+   *
+   * 默认值 = 参考项目**现在生效的那份**（plugin.json 的默认 + config.json 里 cooldownSeconds: 30）：
+   * 总开关开、5 秒看一次、30 秒冷却；两条策略——「这一轮结束且正文/标题含 API Error 或 reasoning unavailable
+   * → 会话刚才卡住了，继续完成任务」启用，「安静 15 分钟或跑超 30 分钟 → 继续刚才那件事」默认关。
+   *
+   * 比对用 contains 而不是参考项目的 prefix：报错文本落在正文时是 `● API Error: …`（不在行首），
+   * 只落在标题时是「API Error 响应中断」（没有冒号）。2026-11-30 实测那次就是后者，prefix 一条都命中不了。
+   * 改默认值前先看参考项目那边有没有变，两边默认不一致会让人「换个窗口行为就不一样」。
+   */
   auto_reply: z
     .object({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().default(true),
       pollSeconds: z.number().positive().default(5),
-      cooldownSeconds: z.number().nonnegative().default(60),
+      cooldownSeconds: z.number().nonnegative().default(30),
       policies: z
         .array(
           z.object({
@@ -133,7 +143,26 @@ export const ConfigSchema = z.object({
               .min(1),
           }),
         )
-        .default([]),
+        .default([
+          {
+            reply: '会话刚才卡住了，继续完成任务',
+            enabled: true,
+            triggers: [
+              {
+                when: 'stopped',
+                match: [
+                  { mode: 'contains', text: 'API Error' },
+                  { mode: 'contains', text: 'reasoning unavailable' },
+                ],
+              },
+            ],
+          },
+          {
+            reply: '继续刚才那件事',
+            enabled: false,
+            triggers: [{ when: 'stopped', afterSeconds: 900 }, { when: 'busy', busySeconds: 1800 }],
+          },
+        ]),
     })
     .default({}),
 

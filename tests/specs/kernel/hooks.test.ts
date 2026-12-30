@@ -335,7 +335,7 @@ test('会话开头注入约定：只有本进程起的会话才注入', async ()
     const ctx = got.hookSpecificOutput?.additionalContext ?? ''
     assert.match(ctx, /\[来自用户本人 · 飞书\]/, '要说清带信封的那条是用户本人打的')
     assert.match(ctx, /传输通道/, '要澄清连接层那句英文不是发送者')
-    assert.match(ctx, /自动回复/, '要区分「策略自动发的」和「用户此刻打的」')
+    assert.ok(!ctx.includes('自动回复'), '自动回复不再带信封，约定里也不该再教模型等这个标记')
     assert.match(ctx, /修订单分页/, '带上话题名，模型知道自己在跟哪个窗口说话')
 
     // 别人的窗口：不注入

@@ -8,11 +8,25 @@
  */
 
 import { basename } from 'node:path'
-import { renderExecutorCard, renderResumeCard, renderWorkspaceCard } from '../../plugin-kit/feishu-cards.ts'
+import {
+  renderExecutorCard,
+  renderResumeCard,
+  renderSessionChoiceCard,
+  renderWorkspaceCard,
+} from '../../plugin-kit/feishu-cards.ts'
 import { z } from 'zod'
 import type { CardAction } from '../../domain/card-action.ts'
 import type { ManifestV2, PluginContextV2 } from '../../domain/plugin-v2.ts'
 import type { Event, Session } from '../../domain/types.ts'
+
+/** `state.session.history` 的一行：只取向导要用的字段。 */
+interface HistoryItem {
+  executor: 'claude' | 'dsh'
+  sessionId: string
+  cwd: string
+  title: string
+  running: boolean
+}
 
 export const manifest: ManifestV2 = {
   v: 2,
@@ -37,7 +51,13 @@ export const manifest: ManifestV2 = {
     'session.close',
     'session.answer',
   ],
-  on: ['message.received', 'session.ask.requested', 'session.permission.requested', 'card.action'],
+  on: [
+    'message.received',
+    'distribution.decided',
+    'session.ask.requested',
+    'session.permission.requested',
+    'card.action',
+  ],
   owns: ['status', 'stop', 'new'],
   config: z
     .object({
@@ -59,6 +79,18 @@ export const manifest: ManifestV2 = {
       resumeMax: z.number().int().positive().max(8).default(8),
       /** 未绑定的普通消息是否当「开一个窗口」的请求（控制台群用） */
       openOnMessage: z.boolean().default(false),
+      /**
+       * 什么时候弹开窗卡：
+       * - `intent`（默认）：只由路由层判出 `create-window` 时才弹，消息先过意图判定；
+       * - `any`：任何未绑定的普通消息都弹（旧行为，留作回滚）。
+       * 必须收窄：否则私聊里说一句「帮我查下」也会被当成建窗。
+       */
+      openOn: z.enum(['intent', 'any']).default('intent'),
+      /**
+       * 选完工作区后是否先问「新开会话 / 接续已有会话」。
+       * 只有 claude 且有可接续的会话时才会问：dsh 没有恢复入口，问了也只有一条能走。
+       */
+      askSessionOnOpen: z.boolean().default(true),
       /** 工作区候选最多列几个 */
       workspaceMax: z.number().int().positive().max(20).default(20),
       helpText: z.string().default(
@@ -92,7 +124,84 @@ export function setup(ctx: PluginContextV2): void {
     unpinCommands: string[]
     resumeMax: number
     openOnMessage: boolean
+    openOn: 'intent' | 'any'
+    askSessionOnOpen: boolean
     workspaceMax: number
+  }
+
+  /**
+   * 开窗向导最后一跳：新开与接续共用，避免两处各拼一份 Work。
+   * `resumeSessionId` 有值时是「接续历史会话」（claude 侧走 `--resume`）。
+   */
+  const submitOpen = async (o: {
+    actionId: string
+    workspace: string
+    exec: 'claude' | 'dsh'
+    prompt: string
+    thread?: string
+    root: string
+    chat: string
+    src: string
+    resumeSessionId?: string
+  }): Promise<void> => {
+    const id = `open-${o.actionId}`
+    const resumed = Boolean(o.resumeSessionId)
+    // 选了工作区 = 用户信任这个目录：先登记，别让窗口第一次起来卡在「是否信任」确认框
+    if (ctx.has('workspace.trust')) {
+      const t = await ctx.call<{ trusted: boolean; changed: boolean }>('workspace.trust', {
+        root: o.workspace,
+        executor: o.exec,
+      })
+      if (t?.changed) ctx.log('info', `已把这个工作区加进信任目录：${o.workspace}`)
+      else if (t && !t.trusted) ctx.log('warn', `信任登记没成功：${o.workspace}（第一次开窗可能要在电脑上点一次确认）`)
+    }
+    ctx.log(
+      'info',
+      `开窗向导：${resumed ? `接续 ${o.resumeSessionId}` : '新开'} @ ${o.workspace}（${o.exec}）→ 提交 session.open`,
+    )
+    await ctx.submit(
+      'session.open',
+      {
+        work: {
+          id,
+          intentId: id,
+          kind: 'session',
+          via: 'event',
+          project: basename(o.workspace),
+          executor: o.exec,
+          workspace: o.workspace,
+          prompt: resumed ? '（已恢复历史会话，等你的下一条指令）' : o.prompt || '（新窗口，等你的第一条指令）',
+          ...(o.resumeSessionId ? { resumeSessionId: o.resumeSessionId } : {}),
+          status: 'queued',
+          origin: {
+            chatId: o.chat,
+            // 带上来源，session-result 才知道「结果回哪个渠道」
+            source: o.src,
+            title: resumed ? `恢复 ${basename(o.workspace)}` : o.prompt || basename(o.workspace),
+            threadId: o.thread,
+            rootMessageId: o.root || undefined,
+          },
+        },
+        // dsh 没有「预设 session id 开终端」的入口，只能后台会话
+        mode: o.exec === 'claude' ? 'terminal' : 'headless',
+      },
+      `open-submit:${o.actionId}`,
+    )
+  }
+
+  /** 列历史会话：执行器坏了也不能把向导卡死——退化成「没有候选」，直接新开。 */
+  const listHistory = async (ws: string, exec: 'claude' | 'dsh'): Promise<HistoryItem[]> => {
+    if (!ctx.has('state.session.history')) return []
+    try {
+      return await ctx.call<HistoryItem[]>('state.session.history', {
+        cwd: ws,
+        executor: exec,
+        limit: cfg.resumeMax,
+      })
+    } catch (err) {
+      ctx.log('warn', `列历史会话失败：${err instanceof Error ? err.message : String(err)}`)
+      return []
+    }
   }
 
   ctx.on('message.received', async (e) => {
@@ -115,6 +224,8 @@ export function setup(ctx: PluginContextV2): void {
     if (!isStatus && !isStop && !isNew && !isHelp && !isResume && !isAttach && !isPin && !isUnpin) {
       // 开窗向导第一步：未绑定的普通消息 = 「在这开个窗口」，正文当话题名。
       if (!cfg.openOnMessage || !ctx.has('state.session.route') || !ctx.has('notify.card.send')) return
+      // 收窄后这里不再弹卡：等路由层判出 create-window，由下面的 distribution.decided 触发。
+      if (cfg.openOn === 'intent') return
       const bound = await ctx.call<Session | null>('state.session.route', {
         chatId: event.channel.id,
         threadId: event.threadId,
@@ -127,7 +238,9 @@ export function setup(ctx: PluginContextV2): void {
         'notify.card.send',
         {
           chatId: event.channel.id,
+          // 私聊里不带 replyTo：带了飞书就把卡挂成话题；群/话题里保持引用根消息
           replyTo: event.rootId ?? event.externalId,
+          ...(event.channel.kind === 'dm' ? { inThread: false } : {}),
           card: renderExecutorCard({
             chatId: event.channel.id,
             title,
@@ -183,7 +296,9 @@ export function setup(ctx: PluginContextV2): void {
       })
       await ctx.submit(
         'notify.card.send',
-        { chatId: event.channel.id, replyTo: event.rootId ?? event.externalId, card },
+        // 私聊里不带 replyTo：带了飞书就把卡挂成话题；群/话题里保持引用根消息
+        { chatId: event.channel.id, replyTo: event.rootId ?? event.externalId,
+          ...(event.channel.kind === 'dm' ? { inThread: false } : {}), card },
         `attach-pick:${event.id}`,
       )
       return
@@ -302,6 +417,46 @@ export function setup(ctx: PluginContextV2): void {
     ctx.log('info', `#status 回执 receipt=${r.receiptId} status=${r.status}`)
   })
 
+  /**
+   * 路由层判出 create-window 才弹执行器卡（`openOn='intent'` 时的唯一入口）。
+   *
+   * 为什么不在这里自己判：判断是公共规则表 + 一次模型的事，控制台只管「建窗怎么走」。
+   * 未绑定才弹；已绑定话题的正文由 session-post 直投窗口，不在这里抢。
+   */
+  ctx.on('distribution.decided', async (e) => {
+    if (!cfg.openOnMessage || cfg.openOn !== 'intent') return
+    if (!ctx.has('state.session.route') || !ctx.has('notify.card.send')) return
+    const p = e.payload as { event?: Event; route?: { intent?: string } }
+    const event = p.event
+    if (!event || !cfg.sources.includes(event.source)) return
+    if (p.route?.intent !== 'create-window') return
+    const bound = await ctx.call<Session | null>('state.session.route', {
+      chatId: event.channel.id,
+      threadId: event.threadId,
+      rootId: event.rootId,
+    })
+    if (bound) return
+    const title = event.text.replace(/\s+/g, ' ').slice(0, 40) || '新窗口'
+    ctx.log('info', `开窗向导（意图 create-window）：${event.id} → 发执行器卡（话题名「${title}」）`)
+    await ctx.submit(
+      'notify.card.send',
+      {
+        chatId: event.channel.id,
+        // 私聊里不带 replyTo：带了飞书就把卡挂成话题；群/话题里保持引用根消息
+        replyTo: event.rootId ?? event.externalId,
+          ...(event.channel.kind === 'dm' ? { inThread: false } : {}),
+        card: renderExecutorCard({
+          chatId: event.channel.id,
+          title,
+          threadId: event.threadId,
+          rootMessageId: event.rootId ?? event.externalId,
+          source: event.source,
+        }),
+      },
+      `open-exec:${event.id}`,
+    )
+  })
+
   // 题卡只读回显：事件里只带 questionId，题目正文从能力读，避免事件载荷重复存储。
   ctx.on('session.ask.requested', async (e) => {
     const p = e.payload as { sessionId: string; questionId: string }
@@ -398,7 +553,7 @@ export function setup(ctx: PluginContextV2): void {
       )
       return
     }
-    if (a.action['k'] === 'pick') {
+    if (a.action['k'] === 'pick' || a.action['k'] === 'fresh') {
       const ws = typeof a.action['workspaceId'] === 'string' ? a.action['workspaceId'] : ''
       const exec = a.action['exec'] === 'dsh' ? 'dsh' : 'claude'
       const prompt = typeof a.action['prompt'] === 'string' ? a.action['prompt'] : ''
@@ -407,40 +562,91 @@ export function setup(ctx: PluginContextV2): void {
       const chat = typeof a.action['chat'] === 'string' ? a.action['chat'] : a.chatId
       const src = typeof a.action['src'] === 'string' && a.action['src'] ? a.action['src'] : 'source-feishu-im'
       if (!ws || !chat || !ctx.has('session.open')) return
-      const id = `open-${a.id}`
-      // 选了工作区 = 用户信任这个目录：先登记，别让窗口第一次起来卡在「是否信任」确认框
-      if (ctx.has('workspace.trust')) {
-        const t = await ctx.call<{ trusted: boolean; changed: boolean }>('workspace.trust', { root: ws, executor: exec })
-        if (t?.changed) ctx.log('info', `已把这个工作区加进信任目录：${ws}`)
-        else if (t && !t.trusted) ctx.log('warn', `信任登记没成功：${ws}（第一次开窗可能要在电脑上点一次确认）`)
-      }
-      ctx.log('info', `开窗向导：选工作区 ${ws}（${exec}）→ 提交 session.open`)
-      await ctx.submit(
-        'session.open',
-        {
-          work: {
-            id,
-            intentId: id,
-            kind: 'session',
-            via: 'event',
-            project: basename(ws),
-            executor: exec,
-            workspace: ws,
-            prompt: prompt || '（新窗口，等你的第一条指令）',
-            status: 'queued',
-            origin: {
+      // 第三步：选完工作区先问「新开还是接续」。dsh 没有恢复入口
+      // （dsh-executor 的 args 里没有 --resume），问了也只有一条路能走，直接新开。
+      if (
+        a.action['k'] === 'pick' &&
+        cfg.askSessionOnOpen &&
+        exec === 'claude' &&
+        ctx.has('notify.card.send')
+      ) {
+        const hist = await listHistory(ws, exec)
+        const pickable = hist.filter((x) => !x.running)
+        if (pickable.length) {
+          ctx.log('info', `开窗向导：${ws} 有 ${pickable.length} 个可接续会话 → 问新开还是接续`)
+          await ctx.submit(
+            'notify.card.send',
+            {
               chatId: chat,
-              // 带上来源，session-result 才知道「结果回哪个渠道」
-              source: src,
-              title: prompt || basename(ws),
-              threadId: thread,
-              rootMessageId: root || undefined,
+              replyTo: root || undefined,
+              card: renderSessionChoiceCard({
+                chatId: chat,
+                title: prompt,
+                executor: exec,
+                workspace: ws,
+                count: pickable.length,
+                threadId: thread,
+                rootMessageId: root || undefined,
+                source: src,
+              }),
             },
+            `open-choice:${a.id}`,
+          )
+          return
+        }
+        ctx.log('info', `开窗向导：${ws} 没有可接续的历史会话，直接新开`)
+      }
+      await submitOpen({ actionId: a.id, workspace: ws, exec, prompt, thread, root, chat, src })
+      return
+    }
+    if (a.action['k'] === 'hist') {
+      const ws = typeof a.action['workspaceId'] === 'string' ? a.action['workspaceId'] : ''
+      const exec = a.action['exec'] === 'dsh' ? 'dsh' : 'claude'
+      const thread = typeof a.action['thread'] === 'string' && a.action['thread'] ? a.action['thread'] : undefined
+      const root = typeof a.action['root'] === 'string' ? a.action['root'] : ''
+      const chat = typeof a.action['chat'] === 'string' ? a.action['chat'] : a.chatId
+      const src = typeof a.action['src'] === 'string' && a.action['src'] ? a.action['src'] : 'source-feishu-im'
+      if (!ws || !chat) return
+      if (!ctx.has('notify.card.send')) return
+      if (!ctx.has('state.session.history')) {
+        ctx.log('warn', '缺少 state.session.history，无法列历史会话')
+        return
+      }
+      const hist = await listHistory(ws, exec)
+      // 卡片发出去到用户点之间可能有人把会话开起来了：这里再筛一次，别给点不通的按钮
+      const pickable = hist.filter((x) => !x.running)
+      if (!pickable.length) {
+        if (!ctx.has('notify.reply')) return
+        await ctx.submit(
+          'notify.reply',
+          {
+            target: { channel: 'feishu', chatId: chat, messageId: root || a.messageId || '' },
+            text: `${ws} 现在没有可接续的历史会话（都过期了，或者全在跑）。重新发一条消息就会新开窗口。`,
           },
-          // dsh 没有「预设 session id 开终端」的入口，只能后台会话
-          mode: exec === 'claude' ? 'terminal' : 'headless',
+          `hist-empty:${a.id}`,
+        )
+        return
+      }
+      ctx.log('info', `开窗向导：接续 ${ws} 的 ${pickable.length} 个历史会话 → 发会话卡`)
+      await ctx.submit(
+        'notify.card.send',
+        {
+          chatId: chat,
+          replyTo: root || undefined,
+          card: renderResumeCard({
+            chatId: chat,
+            threadId: thread,
+            rootMessageId: root || undefined,
+            source: src,
+            items: pickable.map((x) => ({
+              label: `${(x.title || '（无标题）').slice(0, 24)} · ${x.executor}`,
+              sessionId: x.sessionId,
+              cwd: x.cwd,
+              executor: x.executor,
+            })),
+          }),
         },
-        `open-submit:${a.id}`,
+        `hist-card:${a.id}`,
       )
       return
     }
@@ -468,7 +674,6 @@ export function setup(ctx: PluginContextV2): void {
       return
     }
     if (a.action['k'] === 'resume') {
-      if (!ctx.has('session.start')) return
       const sid = typeof a.action['sid'] === 'string' ? a.action['sid'] : ''
       const cwd = typeof a.action['cwd'] === 'string' ? a.action['cwd'] : ''
       const exec = a.action['exec'] === 'dsh' ? 'dsh' : 'claude'
@@ -476,7 +681,27 @@ export function setup(ctx: PluginContextV2): void {
       const thread = typeof a.action['thread'] === 'string' && a.action['thread'] ? a.action['thread'] : undefined
       const root = typeof a.action['root'] === 'string' ? a.action['root'] : ''
       const chat = typeof a.action['chat'] === 'string' ? a.action['chat'] : a.chatId
+      const src = typeof a.action['src'] === 'string' && a.action['src'] ? a.action['src'] : 'source-feishu-im'
       if (!sid || !cwd) return
+      // 没有 rebind = 新话题里的接续（开窗向导第三步选的历史会话）：要真的开一个窗口，
+      // 走 session.open 才会落到终端模式，也才会把执行器真实 cwd 记进会话行。
+      if (!rebind) {
+        if (!ctx.has('session.open')) return
+        await submitOpen({
+          actionId: a.id,
+          workspace: cwd,
+          exec,
+          prompt: `恢复 ${basename(cwd)}`,
+          thread,
+          root,
+          chat,
+          src,
+          resumeSessionId: sid,
+        })
+        return
+      }
+      // 话题已绑窗口 = 换会话：沿用原会话行改绑，不新增会话
+      if (!ctx.has('session.start')) return
       await ctx.submit(
         'session.start',
         {

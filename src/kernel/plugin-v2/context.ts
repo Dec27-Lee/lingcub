@@ -62,6 +62,14 @@ export function createPluginContext(deps: ContextDeps): PluginContextV2 {
       deps.eventLog.subscribe(manifest.id, kind, handler)
     },
 
+    background(label, fn): void {
+      void Promise.resolve()
+        .then(fn)
+        .catch((err) => {
+          deps.log('error', `[${manifest.id}] 后台任务失败 ${label}：${err instanceof Error ? err.message : String(err)}`)
+        })
+    },
+
     emit(kind, payload, opts = {}) {
       if (!kind) throw new Error(`插件 ${manifest.id} 发出的事件缺 kind`)
       const id = opts.id ?? eventId(manifest.id, opts.dedupeKey ?? stableJson(payload))

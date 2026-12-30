@@ -841,3 +841,22 @@ scenarios:
       - 文件不存在时返回 undefined / null，不抛错
     timeoutSec: 60
     file: tests/specs/kernel/dsh-transcript.test.ts
+  - id: KERNEL-UNIT-044
+    title: 会话事实：转录刚写过 → 还在跑，正文与标题都带出来
+    layer: unit
+    priority: P0
+    tags:
+      - kernel
+      - auto
+      - reply
+      - transcripts
+      - unit
+    status: ready
+    command: node --experimental-strip-types --test tests/specs/kernel/turn-facts.test.ts
+    assertions:
+      - 会话事实：转录刚写过 → 还在跑，正文与标题都带出来
+      - 会话事实：转录安静超过窗口 → 判成停了，给安静秒数
+      - 会话事实：没有转录或没有会话 id → null（交给调用方退回库里的记录）
+    timeoutSec: 60
+    notes: 自动回复的事实源改用转录（Stop 钩子在报错轮次常常不来）；这里钉住 busy/安静/标题三项
+    file: tests/specs/kernel/turn-facts.test.ts

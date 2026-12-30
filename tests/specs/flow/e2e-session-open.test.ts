@@ -86,7 +86,7 @@ test('端到端（离线）：发任务 → 选执行器 → 选工作区 → �
     mode: 'auto',
     channels: { feishu: { plugin: 'channel-feishu', defaultChatId: 'oc_ctrl' } },
     scenarios: {
-      console: { plugin: 'scenario-console', enabled: true, openOnMessage: true },
+      console: { plugin: 'scenario-console', enabled: true, openOnMessage: true, openOn: 'any' },
       'session-ready': { plugin: 'scenario-session-ready', enabled: true },
       'session-post': { plugin: 'scenario-session-post', enabled: true, sources: ['source-feishu-im'] },
     },
