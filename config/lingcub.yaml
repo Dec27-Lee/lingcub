@@ -94,7 +94,7 @@ classifiers:
 executor_policies:
   claude:
     plugin: executor-claude
-    allowRoots: ['E:\Develop_E\tt', 'E:\Develop_E\lingcub']
+    allowRoots: ['E:\Develop_E\work-harness', 'E:\Develop_E\life-harness\repos\lingcub']
     defaultBudgetUsd: 2
     maxTurns: 40
     binary: claude
@@ -201,7 +201,7 @@ plugins:
   claude-v2:
     plugin: executor-claude-v2
     enabled: true
-    allowRoots: ['E:\Develop_E\tt', 'E:\Develop_E\lingcub']
+    allowRoots: ['E:\Develop_E\work-harness', 'E:\Develop_E\life-harness\repos\lingcub']
     terminal: true
     binary: claude
     defaultBudgetUsd: 2

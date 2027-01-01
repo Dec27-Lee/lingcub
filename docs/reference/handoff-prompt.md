@@ -298,7 +298,7 @@ Agent Teams（多实例集群、双向通信 + 共享任务列表）。
 ## 六、环境事实（已实测，别再踩一遍）
 
 - Node v24.12.0 / pnpm 11.7.0 / claude 2.1.317 / dsh 0.2.1-rc.5 / dws 1.0.66 / lark-cli 1.0.98；`gh`、`tmux`、`uv` 均未安装
-- **公司工作区是伞形**：`E:\Develop_E\tt\tt-design-space-ai` 下挂 51 个子仓库。74 个历史 claude 会话的 cwd **全部是伞根**，靠 `workspace/REPOSITORY-ROUTER.md` 自己定位子仓库。→ **不要给子仓库单独起会话**，会切断历史连续性。公司侧并发固定 1、每任务一会话
+- **公司工作区是伞形**：`E:\Develop_E\tt\tt-design-space-ai` 下挂 51 个子仓库。74 个历史 claude 会话的 cwd **全部是伞根**，靠 `docs/gitlab/REPOSITORY-ROUTER.md` 自己定位子仓库。→ **不要给子仓库单独起会话**，会切断历史连续性。公司侧并发固定 1、每任务一会话
 - claude 单个历史会话可达 135MB → 禁止 resume 大历史，`freshSession: true`
 - dsh headless 默认 `workspace-write` + approval ask，无客户端时 fail-closed（直接拒，不是挂住）→ 自动化必须显式 `danger-full-access`
 - `dsh --session-id` 续跑要求 cwd 完全一致，且不能是 subagent / fork 会话

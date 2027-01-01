@@ -10,8 +10,8 @@ workspaces:
     concurrency: 1                      # 同一时刻只动一个会话
     freshSession: true                  # 一任务一会话，禁止 resume 大历史
     repoHint: from-router               # 子仓库由 cc 读路由文件自行定位
-    reposIndex: workspace/GITLAB-REPOSITORIES.md
-    router: workspace/REPOSITORY-ROUTER.md
+    reposIndex: docs/gitlab/GITLAB-REPOSITORIES.md
+    router: docs/gitlab/REPOSITORY-ROUTER.md
     aliases: [tt, 设计空间, tongclaw, 天通]
 
   - id: personal-lingcub
